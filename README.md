@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/pictures/logo.png" width="96" alt=""></p>
 <h1 align="center">HussEcho</h1>
-<p align="center"><b>Press one key and the last moments of your game become a clip.</b><br>Free, for Windows 10 and 11. No account, no ads, no tracking.</p>
+<p align="center"><b>Press one key and the last moments of your game become a clip.</b><br>Free and open source, for Windows 10 and 11. No account, no ads, no tracking.</p>
 <p align="center"><a href="../../releases/latest/download/HussEcho-Setup.exe"><b>⬇ Download HussEcho-Setup.exe</b></a></p>
 
 ![The library: every clip, sorted into a folder per game](docs/pictures/library.png)
@@ -54,6 +54,6 @@ HussEcho is Huss's own version of **[Echo](https://github.com/Resister0/echoclip
 
 What's different: clips with every monitor, quality per monitor, a new look and name, a folder as the cloud, many fixes ([FIXLOG.md](FIXLOG.md)), and everything that talks to the original's servers is switched off (accounts, Community, share links, statistics, updates).
 
-Free software under the **GNU GPL, version 3 or later** ([LICENSE](LICENSE)), with no warranty. The installer also contains FFmpeg, mpv, rclone and the Vulkan loader.
+**Open source. Download it, use it, change it, share it, build your own version from it.** The licence is the GNU GPL, version 3 or later ([LICENSE](LICENSE)): if you share your own version, share its source too and keep the credits. No warranty. The installer also contains FFmpeg, mpv, rclone and the Vulkan loader.
 
 Building it yourself: `setup.cmd` once, then `build.cmd`. The installer comes from `packaging/windows/build.sh`.
