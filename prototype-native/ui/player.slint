@@ -1,0 +1,2528 @@
+// Player overlay, styled like Echo's #player: top bar with button groups, the video in a panel (.pwrap), the
+// filmstrip seek bar with white trim handles (.pstrip), controls (.ctl) and the key hints (.phint).
+// The Title / Tags / Note panel (#pside) sits on the RIGHT.
+// Positions are absolute: Rust needs the exact video rectangle (Windows window mode puts its own video window there)
+// and the seek-preview rectangle (cut out of that window so the preview shows above the video).
+import { NavArrow } from "navarrow.slint";
+import { Cm, CloudMenuBody } from "cloud.slint";
+import { BarFit } from "barfit.slint"; import { SoundBtn } from "tracks.slint"; import { MonView, MonBtn, Mons } from "mons.slint";
+import { T, MenuIn, Twice, Ic, Icon, Tip, TipArea, PopTip, IconBtn, Btn, Kbd, CopyMenuBody, MenuRow } from "theme.slint";
+import { CopyFitRows } from "copyfit.slint";
+import { OverStill } from "over.slint"; // still picture while a menu covers the video
+import { Focus } from "focus.slint";
+import { PlayGlyph } from "playbadge.slint"; // the play triangle shared with Home
+import { Tr } from "i18n.slint"; // app languages (src/i18n.rs)
+import { Mark, MarkBadge } from "marks.slint"; // auto-clip marks: icon + colour per event kind
+import { KeysOver } from "keys.slint"; // keys on clips
+import { EdgeLight } from "edgelight.slint"; // the soft light on a menu's top edge
+
+export global Play {
+    in-out property <string> title;
+    in-out property <bool> paused;
+    in-out property <float> progress;      // 0..1, Rust sends where it will be at the NEXT poll (250 ms ahead)
+    in-out property <float> line;          // the same for drawing: only steps when it moves a pixel (pl_clock.rs)
+    in-out property <bool> snap;           // true = jump there now (open / seek / pause), false = glide
+    in-out property <float> duration;      // seconds
+    in-out property <string> time-text;
+    in-out property <string> dur-text;
+    in-out property <string> stats;
+    in-out property <bool> show-stats;     // the codec / decoder / frames line (ECHO_STATS=1; hidden for now)
+    in-out property <image> frame;
+    in-out property <image> poster;        // the clip's thumbnail, shown until the video's first picture
+    in-out property <bool> poster-on;
+    in-out property <bool> tick;           // flips on each new video frame (Slint repaints the borrowed texture)
+    in-out property <[string]> tags;
+    in-out property <string> note;
+    in-out property <[string]> info-chips; // details as chips in the side panel: size, 1080p60, codec, date (11 Nov 2026)
+    in-out property <string> size-text;
+    in-out property <bool> has-prev;
+    in-out property <bool> has-next;
+    in-out property <image> sheet;         // 60 pictures (10 x 6): filmstrip + seek preview
+    in-out property <bool> sheet-ok;
+    in-out property <int> sheet-tw;
+    in-out property <int> sheet-th;
+    // the sheet's 60 pictures as small images (sheet_tiles.rs): the filmstrip + seek preview draw THESE, never
+    // cut-outs of the whole sheet - each Image item uploaded its own copy of it (~400 MB of VRAM, 11 Nov 2026)
+    in-out property <[image]> tiles;
+    // quick trim (the ends of the strip)
+    in-out property <bool> trimming;
+    in-out property <float> t0: 0;         // fractions of the clip
+    in-out property <float> t1: 1;
+    in-out property <bool> busy;           // saving a trimmed copy
+    in-out property <bool> gif-busy;       // a GIF of the selection is being made (Echo: trim.busy + #tgif disabled)
+    // 9 Nov: cut out middle parts on the strip - Shift+drag highlights (h0..h1), X cuts it; cuts = flat
+    // [a0, b0, a1, b1, ...] fractions, skipped while playing, left out of Save copy, carried into the editor (E)
+    in-out property <float> h0: -1;
+    in-out property <float> h1: -1;
+    in-out property <[float]> cuts;
+    in-out property <float> cut-sum;       // how much of the clip the cuts take (a fraction; the trim bar's length)
+    callback cut();                       // cut the highlight
+    callback uncut(int);                   // put cut k back
+    // sound + fullscreen
+    in-out property <float> volume: 1;
+    in-out property <bool> muted;
+    // M / the mute button: un-muting with the volume at 0 sets it to 0.5 (Echo's pmute)
+    public function toggle-mute() {
+        self.muted = !self.muted;
+        if (!self.muted && self.volume <= 0) {
+            self.volume = 0.5;
+        }
+        self.set-volume(self.volume, self.muted);
+    }
+    in-out property <bool> full;
+    in-out property <bool> overlay-ok: true;   // controls may be drawn over the video (false: Windows window mode)
+    in-out property <bool> pv-mpv;            // Windows flip model: mpv draws the seek preview over the video (normal view)
+    in-out property <bool> mpv-osd;           // fullscreen controls are drawn by mpv (Slint's stay invisible, for the mouse)
+    // 11 Nov 2026: the clip plays INSIDE Home's picture (video + strip + bar there; no dim, top row, side card or
+    // arrows); fullscreen works as usual and comes back to Home
+    in-out property <bool> inline;
+    // 12 Nov 2026: Home's clip sits loaded + paused in its picture; true once it's played there (Esc / a click
+    // outside: back to paused at Home's frame). Until then Home keeps its own keys.
+    in-out property <bool> inline-active;
+    in-out property <bool> ui-on: true;     // fullscreen: strip + controls visible (Rust cuts them out of the video window)
+    in-out property <float> speed: 1;       // playback speed (the bar's SPEED menu, 11 Nov 2026)
+    in-out property <float> speed-pos: 0.6242;  // where the speed sits on the menu's ticks, 0..1 (1× = 0.62; speed.rs)
+    in-out property <int> speed-text-seq;   // +1 = the menu's box shows the speed again (a typed value was no good)
+    callback close();
+    callback toggle-pause();
+    callback seek(float, bool);            // fraction, still dragging
+    callback seek-rel(float);
+    callback prev();
+    callback next();
+    callback add-tag(string);
+    // existing tags matching what's typed in the Tags box (Echo's datalist)
+    in-out property <[string]> tag-hints;
+    callback tag-typed(string);
+    callback tag-blur(string);             // the Tags box lost focus with text in it (added if still the same clip)
+    callback remove-tag(string);
+    callback note-edited(string);
+    callback act(string);                  // "folder" / "copy" / "copy:<size>" / "share" / "cloud" / "edit" / "frame" / "thumb" / "audio" / "delete" / "gif" / "replace"
+    callback trim-changed(bool);           // the selection moved (true = still dragging)
+    callback trim-cancel();
+    callback trim-save();
+    callback set-volume(float, bool);      // volume 0..1, muted
+    callback toggle-full();
+    // wheel zoom + pan (pl_zoom.rs), marks (bookmarks + auto-clip event marks) from <stem>.marks.json
+    callback zoom(float, float, float);    // +1 in / -1 out, mouse x / y as 0..1 of the video
+    callback pan(float, float);
+    in-out property <bool> zoomed;
+    in-out property <[Mark]> marks;
+    in-out property <[float]> deaths;     // where you died (CS2, Dota 2): red marks next to the bookmarks
+    // cloud_live.rs: a cloud-only clip (Title read-only), Echo's #pload overlay while it
+    // streams in / downloads, and the #pup / #puplbl upload bar + line while this clip uploads
+    in-out property <bool> cloud-only;
+    in-out property <bool> cl-on;
+    in-out property <string> cl-title;
+    in-out property <string> cl-sub;
+    in-out property <float> cl-pct: -1;    // 0..1, < 0 = moving bar (nothing known yet)
+    in-out property <bool> up-on;
+    in-out property <float> up-pct;        // 0..1
+    in-out property <string> up-text;
+}
+
+// time formats (Slint 1.18 has no top-level functions: a global holds them)
+global Fmt {
+    // m:ss.d (trim times)
+    public pure function t1(s: float) -> string {
+        let t = round(max(0, s) * 10);
+        let m = floor(t / 600);
+        let sec = floor(mod(t, 600) / 10);
+        return m + ":" + (sec < 10 ? "0" : "") + sec + "." + mod(t, 10);
+    }
+    // m:ss
+    public pure function t0(s: float) -> string {
+        let t = round(max(0, s));
+        return floor(t / 60) + ":" + (mod(t, 60) < 10 ? "0" : "") + mod(t, 60);
+    }
+}
+
+// Echo's .tchip with an x (side panel)
+component TagChip inherits Rectangle {
+    in property <string> text;
+    callback remove();
+    height: 24px;
+    width: hl.preferred-width;
+    border-radius: self.height / 2;
+    background: T.accent.with-alpha(0.15);
+    border-width: 1phx;
+    border-color: T.accent.with-alpha(0.33);
+    hl := HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 5px;
+        spacing: 3px;
+        Text {
+            text: "#" + root.text;
+            font-size: T.fs-s;
+            color: T.accent2;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            width: 16px;
+            height: 16px;
+            y: 4px;
+            border-radius: self.height / 2;
+            background: xta.has-hover ? #ffffff22 : transparent;
+            xta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.remove(); }
+            }
+            TipArea {
+                text: Tr.t("Remove tag");
+                hover: xta.has-hover;
+            }
+            Icon {
+                width: 10px;
+                height: 10px;
+                commands: Ic.x;
+                stroke: T.accent2;
+                stroke-width: 2.4px;
+            }
+        }
+    }
+}
+
+// ---- the player bar (11 Nov 2026): plain icons, hover only - no boxes, no glow ----
+global Ic2 {
+    // rounded-corner fullscreen frames (Ic.fs had sharp corners)
+    out property <string> fs: "M4 9V6.5A2.5 2.5 0 0 1 6.5 4H9 M15 4h2.5A2.5 2.5 0 0 1 20 6.5V9 M20 15v2.5a2.5 2.5 0 0 1-2.5 2.5H15 M9 20H6.5A2.5 2.5 0 0 1 4 17.5V15";
+    out property <string> unfs: "M9 4v2.5A2.5 2.5 0 0 1 6.5 9H4 M15 4v2.5A2.5 2.5 0 0 0 17.5 9H20 M20 15h-2.5a2.5 2.5 0 0 0-2.5 2.5V20 M4 15h2.5A2.5 2.5 0 0 1 9 17.5V20";
+}
+// a bar icon: 20 px in 34 px, theme colour (white in fullscreen), soft round hover, no box when on (just the colour)
+export component Cb inherits Rectangle {
+    in property <string> icon;
+    in property <string> tip;
+    in property <bool> on;
+    callback clicked;
+    property <color> fg: Play.full ? #ffffff : T.text;
+    width: 34px;
+    height: 34px;
+    border-radius: self.height / 2;
+    background: ta.has-hover ? root.fg.with-alpha(0.08) : transparent;
+    animate background { duration: 120ms; enabled: T.motion; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    TipArea {
+        text: root.tip;
+        hover: ta.has-hover;
+    }
+    Icon {
+        width: 20px;
+        height: 20px;
+        commands: root.icon;
+        stroke: root.on ? T.accent2 : ta.has-hover ? root.fg : root.fg.with-alpha(0.82);
+        transform-scale: ta.pressed ? 0.88 : 1;
+        animate transform-scale { duration: 90ms; enabled: T.motion; }
+    }
+}
+// play / pause: the shared glyph (Home's optically centred triangle) in the text colour, a soft round hover - no disc
+export component BarPlay inherits Rectangle {
+    property <color> fg: Play.full ? #ffffff : T.text;
+    width: 36px;
+    height: 36px;
+    border-radius: self.height / 2;
+    background: ta.has-hover ? root.fg.with-alpha(0.08) : transparent;
+    animate background { duration: 120ms; enabled: T.motion; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { Play.toggle-pause(); }
+    }
+    TipArea {
+        text: Tr.t(Play.paused ? "Play (Space)" : "Pause (Space)");
+        hover: ta.has-hover;
+    }
+    // paused: Home's play triangle; playing: two crisp 3 px bars, 4 px apart (the glyph's pause blurred into one block)
+    if Play.paused: PlayGlyph {
+        width: 22px;
+        height: 22px;
+        paused: false;
+        colour: root.fg;
+        transform-scale: ta.pressed ? 0.88 : 1;
+        animate transform-scale { duration: 90ms; enabled: T.motion; }
+    }
+    if !Play.paused: Rectangle {
+        width: 10px;
+        height: 14px;
+        transform-scale: ta.pressed ? 0.88 : 1;
+        Rectangle { x: 0; width: 3px; border-radius: self.width / 2; background: root.fg; }
+        Rectangle { x: 7px; width: 3px; border-radius: self.width / 2; background: root.fg; }
+    }
+}
+// one row of the SPEED menu: a tick on the picked speed, "Normal" next to 1x (3 Dec 2026: a plain list like other
+// players - the switch of steps and the slanted bars looked busy)
+component SpeedRow inherits Rectangle {
+    in property <float> v;
+    callback picked;
+    property <bool> on: Play.speed == root.v;
+    height: 32px;
+    border-radius: T.r-m;
+    background: sra.has-hover ? T.text.with-alpha(0.06) : transparent;
+    animate background { duration: T.fade; enabled: T.motion && !T.rgb-live; }
+    sra := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            Play.act("speed:" + root.v);
+            root.picked();
+        }
+    }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 10px;
+        spacing: 8px;
+        Rectangle {
+            width: 16px;
+            Icon { width: 16px; height: 16px; commands: Ic.check; stroke: T.accent-text; visible: root.on; }
+        }
+        Text {
+            text: root.v + "×";
+            font-size: T.fs-m;
+            font-weight: (root.on ? 600 : 400) + T.fw;
+            color: root.on ? T.accent-text : T.text;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        if root.v == 1: Text {
+            text: Tr.t("Normal");
+            font-size: T.fs-s;
+            color: T.dim;
+            vertical-alignment: center;
+        }
+    }
+}
+// the SPEED menu's small − / + buttons (0.05 a press)
+component SpeedNudge inherits Rectangle {
+    in property <string> icon;
+    in property <float> by;
+    width: 28px;
+    height: 28px;
+    border-radius: T.r-s;
+    background: nta.has-hover ? T.hover : T.panel2;
+    nta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { Play.act("speed:" + (Play.speed + root.by)); }
+    }
+    Icon { x: 7px; y: 7px; width: 14px; height: 14px; commands: root.icon; stroke: T.text; }
+}
+component SpeedMenu inherits MenuIn {
+    callback picked;
+    background: T.panel;
+    border-radius: T.r-l;
+    border-width: 1phx;
+    border-color: T.line;
+    drop-shadow-blur: 40px;
+    drop-shadow-offset-y: 14px;
+    drop-shadow-color: #000000aa;
+    EdgeLight { radius: parent.border-radius; panel: T.panel; accent: T.accent; }
+    width: 200px;
+    height: sl.preferred-height;
+    // the box shows the speed again whenever it changes (or a typed value was no good)
+    property <float> sp: Play.speed;
+    property <int> seq: Play.speed-text-seq;
+    changed sp => { if (!ti.has-focus) { ti.text = Play.speed.to-fixed(2) + "×"; } }
+    changed seq => { ti.text = Play.speed.to-fixed(2) + "×"; }
+    TouchArea { }
+    sl := VerticalLayout {
+        padding: 6px;
+        spacing: 0px;
+        HorizontalLayout {
+            height: 30px;
+            padding-left: 10px;
+            Text {
+                text: Tr.t("Playback speed");
+                font-size: T.fs-s;
+                font-weight: 600 + T.fw;
+                color: T.muted;
+                vertical-alignment: center;
+            }
+        }
+        for s in [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3]: SpeedRow { v: s; picked => { root.picked(); } }
+        Rectangle { height: 13px; Rectangle { height: 1phx; x: 4px; width: parent.width - 8px; background: T.line; } }
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 4px;
+            spacing: 6px;
+            height: 30px;
+            Text {
+                text: Tr.t("Other");
+                font-size: T.fs-s;
+                color: T.muted;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            SpeedNudge { icon: "M5 12h14"; by: -0.05; }
+            Rectangle {
+                width: 60px;
+                border-radius: T.r-s;
+                background: ti.has-focus ? T.panel2 : transparent;
+                border-width: 1phx;
+                border-color: ti.has-focus ? T.accent : bta.has-hover ? T.line : transparent;
+                bta := TouchArea {
+                    mouse-cursor: MouseCursor.text;
+                    clicked => { ti.focus(); ti.select-all(); }
+                }
+                ti := TextInput {
+                    x: 4px;
+                    width: parent.width - 8px;
+                    text: Play.speed.to-fixed(2) + "×";
+                    single-line: true;
+                    font-size: T.fs-m;
+                    font-weight: 600 + T.fw;
+                    color: T.text;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    input-type: InputType.text;
+                    selection-background-color: T.accent.with-alpha(0.45);
+                    selection-foreground-color: T.text;
+                    changed has-focus => {
+                        if (self.has-focus) {
+                            self.text = Play.speed.to-fixed(2);
+                            self.select-all();
+                        } else {
+                            self.text = Play.speed.to-fixed(2) + "×";
+                        }
+                    }
+                    accepted => {
+                        Play.act("speed:" + self.text);
+                        self.select-all();
+                    }
+                    key-pressed(e) => {
+                        if (e.text == Key.UpArrow || e.text == Key.DownArrow) {
+                            Play.act("speed:" + (Play.speed + (e.text == Key.UpArrow ? 0.05 : -0.05)));
+                            self.text = (Play.speed + (e.text == Key.UpArrow ? 0.05 : -0.05)).to-fixed(2);
+                            self.select-all();
+                            return accept;
+                        }
+                        return reject;
+                    }
+                }
+            }
+            SpeedNudge { icon: "M12 5v14 M5 12h14"; by: 0.05; }
+        }
+        // any speed from 0.1x to 4x: a thin line with a knob, dots at the steps (speed.rs puts them on a log scale)
+        tk := Rectangle {
+            height: 26px;
+            property <length> pad: 10px;
+            property <length> w: self.width - 2 * self.pad;
+            Rectangle { x: tk.pad; y: 11px; width: tk.w; height: 4px; border-radius: self.height / 2; background: T.line; }
+            Rectangle { x: tk.pad; y: 11px; width: tk.w * Play.speed-pos; height: 4px; border-radius: self.height / 2; background: tta.has-hover || tta.pressed ? T.accent2 : T.accent; }
+            for d in [0.2484, 0.4363, 0.5462, 0.6242, 0.6847, 0.7341, 0.8121, 0.922]: Rectangle {
+                x: tk.pad + tk.w * d - 1.5px;
+                y: 11.5px;
+                width: 3px;
+                height: 3px;
+                border-radius: self.height / 2;
+                background: T.text.with-alpha(0.35);
+            }
+            Rectangle {
+                x: tk.pad + tk.w * Play.speed-pos - 7px;
+                y: 6px;
+                width: 14px;
+                height: 14px;
+                border-radius: self.height / 2;
+                background: #ffffff;
+                border-width: 1phx;
+                border-color: #00000024;
+                drop-shadow-blur: 4px;
+                drop-shadow-offset-y: 1px;
+                drop-shadow-color: #00000066;
+            }
+            tta := TouchArea {
+                mouse-cursor: pointer;
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down) {
+                        Play.act("speedpos:" + clamp((self.mouse-x - tk.pad) / tk.w, 0, 1));
+                    }
+                }
+                moved => {
+                    if (self.pressed) {
+                        Play.act("speedpos:" + clamp((self.mouse-x - tk.pad) / tk.w, 0, 1));
+                    }
+                }
+            }
+        }
+    }
+    // the slider's tip, inside the menu (a TipArea's showed in the window's corner)
+    PopTip {
+        width: root.width;
+        height: root.height;
+        text: Tr.t("Drag: any speed from 0.1× to 4×");
+        hover: tta.has-hover && !tta.pressed;
+        cx: tta.absolute-position.x - root.absolute-position.x + tta.width / 2;
+        top: tta.absolute-position.y - root.absolute-position.y;
+    }
+}
+// "1x": plain text, no box (hover only); opens the speed menu
+component SpeedTxt inherits Rectangle {
+    // a narrow bar with long words leaves out the word SPEED, so the fullscreen button stays inside the bar
+    in property <length> bar: 10000px;
+    property <length> words: w1.preferred-width + w2.preferred-width;
+    w1 := Text { visible: false; text: Tr.t("SPEED"); font-size: T.fs-xs; font-weight: 600 + T.fw; letter-spacing: 1.4px; }
+    w2 := Text { visible: false; text: Tr.t("VOL"); font-size: T.fs-xs; font-weight: 600 + T.fw; letter-spacing: 1.4px; }
+    property <color> fg: Play.full ? #ffffff : T.text;
+    width: max(34px, st.preferred-width + 16px);
+    height: 34px;
+    border-radius: self.height / 2;
+    background: ta.has-hover ? root.fg.with-alpha(0.08) : transparent;
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { spop.show(); }
+    }
+    TipArea {
+        text: Tr.t("Playback speed");
+        hover: ta.has-hover;
+    }
+    // "SPEED 1.00×"
+    st := HorizontalLayout {
+        alignment: center;
+        spacing: 6px;
+        if root.bar > 390px + root.words: Text {
+            text: Tr.t("SPEED");
+            font-size: T.fs-xs;
+            font-weight: 600 + T.fw;
+            letter-spacing: 1.4px;
+            color: Play.full ? #bbbbbb : T.muted;
+            vertical-alignment: center;
+        }
+        Text {
+            text: Play.speed.to-fixed(2) + "×";
+            font-family: "JetBrains Mono";
+            font-size: T.fs-s;
+            font-weight: 600 + T.fw;
+            color: Play.speed != 1 ? T.accent2 : ta.has-hover ? root.fg : root.fg.with-alpha(0.92);
+            vertical-alignment: center;
+        }
+    }
+    // a real popup: a plain rectangle would sit BEHIND the video window on Windows
+    spop := PopupWindow {
+        x: (root.width - self.width) / 2;
+        y: - self.height - 10px;
+        width: sm.width;
+        height: sm.height;
+        close-policy: close-on-click-outside;
+        sm := SpeedMenu {
+            picked => { spop.close(); }
+        }
+    }
+}
+// "VOL" label - a click mutes / unmutes ("MUTED" while muted)
+export component VolLbl inherits Rectangle {
+    width: t.preferred-width + 8px;
+    height: 34px;
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { Play.toggle-mute(); }
+    }
+    TipArea {
+        text: Tr.t(Play.muted ? "Unmute (M)" : "Mute (M)");
+        hover: ta.has-hover;
+    }
+    t := Text {
+        x: 4px;
+        text: Tr.t(Play.muted ? "MUTED" : "VOL");
+        font-size: T.fs-xs;
+        font-weight: 600 + T.fw;
+        letter-spacing: 1.4px;
+        color: Play.muted ? T.accent2 : ta.has-hover ? (Play.full ? #ffffff : T.text) : (Play.full ? #bbbbbb : T.muted);
+        vertical-alignment: center;
+    }
+}
+
+// "VOL" (click = mute), then 10 slanted ticks: a click or a drag sets the volume where the mouse is
+// (fine, not whole ticks: the last lit tick fills partly). Muted: the level stays faint.
+// 7 Dec 2026: a click on the ticks used to mute; every other player sets the volume there.
+export component VolTicks inherits Rectangle {
+    width: 10 * 7px + 1px;
+    property <color> fg: Play.full ? #ffffff : T.text;
+    property <bool> hot: vta.has-hover || vta.pressed;
+    for i in 10: Path {
+        x: i * 7px;
+        y: (parent.height - 12px) / 2;
+        width: 7.9px;
+        height: 12px;
+        viewbox-width: 7.9;
+        viewbox-height: 12;
+        commands: "M3.9 0H7.9L4 12H0Z";
+        fill: root.fg.with-alpha(0.18);
+        stroke-width: 0px;
+    }
+    // the lit part: the same ticks, cut at the volume
+    Rectangle {
+        x: 0;
+        width: root.width * Play.volume;
+        clip: true;
+        for i in 10: Path {
+            x: i * 7px;
+            y: (parent.height - 12px) / 2;
+            width: 7.9px;
+            height: 12px;
+            viewbox-width: 7.9;
+            viewbox-height: 12;
+            commands: "M3.9 0H7.9L4 12H0Z";
+            fill: Play.muted ? root.fg.with-alpha(0.32) : root.fg.with-alpha(root.hot ? 1 : 0.92);
+            stroke-width: 0px;
+        }
+    }
+    vta := TouchArea {
+        mouse-cursor: pointer;
+        function at(px: length) {
+            Play.volume = clamp(px / self.width, 0, 1);
+            Play.muted = false;
+            Play.set-volume(Play.volume, false);
+        }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                self.at(self.mouse-x);
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                self.at(self.mouse-x);
+            }
+        }
+    }
+    TipArea {
+        text: round(Play.volume * 100) + " %";
+        hover: vta.has-hover;
+    }
+}
+
+// Echo's .din box with a text field inside (TextInput styled by hand: the std widgets look like Fluent, not Echo)
+component DinField inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <bool> multi;
+    callback accepted(string);
+    callback edited(string);
+    callback focus-out(string);     // the field lost focus (Tags: the typed tag is added, like Echo's onblur)
+    public function open-box() { ti.focus(); } // "+ Tag" / "+ Add a note" open the box
+    background: T.panel2;
+    border-radius: T.r-m;
+    border-width: 1phx;
+    border-color: ti.has-focus ? T.accent : T.line;
+    height: multi ? 110px : 36px;
+    clip: true;
+    TouchArea {
+        mouse-cursor: MouseCursor.text;
+        clicked => { ti.focus(); }
+    }
+    if root.text == "" && !ti.has-focus: Text {
+        x: 11px;
+        y: 9px;
+        text: root.placeholder;
+        font-size: T.fs-m;
+        color: T.dim;
+    }
+    ti := TextInput {
+        x: 11px;
+        y: 9px;
+        width: parent.width - 22px;
+        height: parent.height - 18px;
+        text <=> root.text;
+        single-line: !root.multi;
+        wrap: root.multi ? word-wrap : no-wrap;
+        font-size: T.fs-m;
+        color: T.text;
+        selection-background-color: T.accent.with-alpha(0.45);
+        selection-foreground-color: T.text;
+        vertical-alignment: top;
+        accepted => { root.accepted(self.text); }
+        edited => { root.edited(self.text); }
+        changed has-focus => {
+            if (!self.has-focus) {
+                root.focus-out(self.text);
+            }
+        }
+    }
+}
+
+// ---- side panel parts (11 Nov 2026) ----
+// "+ Tag": a dashed round chip
+component AddChip inherits Rectangle {
+    in property <string> text;
+    callback clicked;
+    width: al.preferred-width;
+    height: 24px;
+    border-radius: self.height / 2;
+    border-width: 1phx;
+    border-color: ta.has-hover ? T.muted : T.line;
+    background: ta.has-hover ? T.text.with-alpha(0.06) : transparent;
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    al := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 10px;
+        spacing: 4px;
+        alignment: center;
+        Icon {
+            y: 6px;
+            width: 12px;
+            height: 12px;
+            commands: "M12 5v14 M5 12h14";
+            stroke: T.muted;
+        }
+        Text {
+            text: root.text;
+            font-size: T.fs-s;
+            color: T.muted;
+            vertical-alignment: center;
+        }
+    }
+}
+// "+ Add a note": a plain row
+component AddRow inherits Rectangle {
+    in property <string> text;
+    callback clicked;
+    height: 26px;
+    border-radius: T.r-s;
+    background: ta.has-hover ? T.text.with-alpha(0.06) : transparent;
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: 3px;
+        spacing: 7px;
+        Icon {
+            y: 6.5px;
+            width: 13px;
+            height: 13px;
+            commands: "M12 5v14 M5 12h14";
+            stroke: ta.has-hover ? T.text : T.muted;
+        }
+        Text {
+            text: root.text;
+            font-size: T.fs-s;
+            color: ta.has-hover ? T.text : T.muted;
+            vertical-alignment: center;
+        }
+    }
+}
+// a detail chip: "3:00", "205.4 MB", "1080p60", "AV1", "11 Nov · 17:43"
+component InfoChip inherits Rectangle {
+    in property <string> text;
+    width: it.preferred-width + 18px;
+    height: 22px;
+    border-radius: self.height / 2;
+    background: T.text.with-alpha(0.05);
+    it := Text {
+        text: root.text;
+        font-size: T.fs-xs;
+        color: T.muted;
+        vertical-alignment: center;
+    }
+}
+// Copy / Share in the panel: fills the width it gets (Btn wouldn't shrink: Share stuck out of the card).
+// part: "" / "left" / "right" (the Copy split). ctrl = Ctrl was held on the last press (Ctrl+click Copy = size menu).
+export component PanelBtn inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <string> tip;
+    in property <bool> primary;
+    in property <string> part;
+    out property <bool> ctrl;
+    callback clicked;
+    min-width: 26px;
+    height: 36px;
+    border-top-left-radius: root.part == "right" ? 0px : T.r-m;
+    border-bottom-left-radius: root.part == "right" ? 0px : T.r-m;
+    border-top-right-radius: root.part == "left" ? 0px : T.r-m;
+    border-bottom-right-radius: root.part == "left" ? 0px : T.r-m;
+    background: root.primary ? (ta.pressed ? T.accent.darker(0.12) : ta.has-hover ? T.accent2 : T.accent) : (ta.pressed ? T.text.with-alpha(0.14) : ta.has-hover ? T.text.with-alpha(0.11) : T.text.with-alpha(0.07));
+    animate background { duration: 100ms; enabled: T.motion; }
+    // the two parts of a split button touch: a light line between them like on Home, no gap to the dark behind
+    if root.part == "right": Rectangle { x: 0; width: 1phx; height: 100%; background: T.on-accent.with-alpha(0.28); }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                root.ctrl = e.modifiers.control;
+            }
+        }
+        clicked => { root.clicked(); }
+    }
+    TipArea {
+        text: root.tip;
+        hover: ta.has-hover;
+    }
+    // a narrow panel, long words: the picture goes first, then the end of the word. Placed by hand: a layout that looks at the
+    // button's width would go round in circles
+    word := Text { visible: false; text: root.text; font-size: T.fs-s; font-weight: 600 + T.fw; }
+    preferred-width: root.text == "" ? 26px : word.preferred-width + 45px;
+    property <bool> pic: root.text == "" || root.width >= word.preferred-width + 29px;
+    property <length> word-w: root.text == "" ? 0px : min(word.preferred-width, root.width - 8px);
+    property <length> left: (root.width - self.word-w - (self.pic ? 15px : 0px) - (self.pic && root.text != "" ? 6px : 0px)) / 2;
+    if root.pic: Icon {
+        x: root.left;
+        y: (root.height - 15px) / 2;
+        width: 15px;
+        height: 15px;
+        commands: root.icon;
+        stroke: root.primary ? T.on-accent : T.text;
+    }
+    if root.text != "": Text {
+        x: root.left + (root.pic ? 21px : 0px);
+        width: root.word-w;
+        height: 100%;
+        text: root.text;
+        font-size: T.fs-s;
+        font-weight: 600 + T.fw;
+        color: root.primary ? T.on-accent : T.text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+// an action tile in the panel's grid: icon over a small label; hover lighter; Trim yellow while trimming; Delete red
+component ActTile inherits Rectangle {
+    in property <string> icon;
+    in property <string> text;
+    in property <string> tip;
+    in property <bool> active;
+    in property <bool> red;
+    callback clicked;
+    property <color> fg: root.red ? #ff6b6b : root.active ? T.hi-text : T.text;
+    min-width: 36px;
+    height: 52px;
+    border-radius: T.r-m;
+    border-width: root.active ? 1px : 0px;
+    border-color: T.hi-text.with-alpha(0.6);
+    background: ta.pressed ? T.text.with-alpha(0.12) : ta.has-hover ? T.text.with-alpha(0.09) : T.text.with-alpha(0.04);
+    animate background { duration: 100ms; enabled: T.motion; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    TipArea {
+        text: root.tip;
+        hover: ta.has-hover;
+    }
+    Icon {
+        y: 9px;
+        width: 17px;
+        height: 17px;
+        commands: root.icon;
+        stroke: root.fg.with-alpha(ta.has-hover || root.active ? 1 : 0.88);
+    }
+    Text {
+        y: 31px;
+        x: 1px;
+        width: parent.width - 2px;
+        overflow: elide;
+        text: root.text;
+        font-size: T.fs-xs;
+        color: root.red ? #ff6b6b : root.active ? T.hi-text : ta.has-hover ? T.text : T.muted;
+        horizontal-alignment: center;
+    }
+}
+
+export component PlayerView inherits Rectangle {
+    // the video rectangle (computed by the window, which also hands it to Rust)
+    in property <length> vx;
+    in property <length> vy;
+    in property <length> vw;
+    in property <length> vh;
+    // the side panel
+    in property <length> side-x;
+    in property <length> side-w;
+    in property <bool> side-on;
+    // the seek preview, for Rust (Windows window mode cuts it out of the video window)
+    // not while a trim end or the kept part is dragged: the video shows that frame already, and the frame under the
+    // mouse (the middle of a moved part) would be a second, different picture (21 Dec 2026)
+    out property <bool> preview-on: (sa.has-hover || seek.drag != "") && seek.drag != "part" && seek.drag != "t0" && seek.drag != "t1" && Play.sheet-ok;
+    // pv-in (Windows flip model, normal view): mpv draws the preview over the video and Slint the rest - two renderers
+    // with different timing, so a part sticking out below / beside the video lagged behind on fast mouse moves.
+    // Keep the whole preview INSIDE the video there (4 px higher, clamped to the video's sides) = only mpv's copy shows.
+    property <bool> pv-in: Play.pv-mpv && !Play.full;
+    out property <length> preview-x: pv-in
+        ? clamp(seek.x + seek.width * seek.hover - pw / 2, root.vx + 4px, max(root.vx + 4px, root.vx + root.vw - pw - 4px))
+        : clamp(seek.x + seek.width * seek.hover - pw / 2, 4px, root.width - pw - 4px);
+    out property <length> preview-y: pv-in ? root.vy + root.vh - ph - 4px : seek.y - ph - 10px;
+    out property <length> pw: 228px;
+    out property <length> ph: 132px;
+    // for the controls mpv draws: where the play head is (gliding) and which picture the preview shows
+    out property <float> shown-frac: seek.shown;
+    out property <float> hover-frac: seek.drag == "seek" ? seek.drag-frac : seek.drag == "t0" ? Play.t0 : seek.drag == "t1" ? Play.t1 : seek.hover;
+    property <length> strip-h: 66px;
+    property <length> ctl-h: 57px;
+    // top of the strip: under the video, or (fullscreen) over the bottom of the video
+    property <length> bar-y: Play.full && Play.overlay-ok ? root.vy + root.vh - strip-h - ctl-h : root.vy + root.vh;
+    // fullscreen: strip + controls show while the mouse moves and hide when it rests / leaves (YouTube-style)
+    property <bool> show-ui: !Play.full || !Play.overlay-ok || Play.ui-on;
+    // (showing / hiding them is decided in Rust from the window's own mouse events: Slint's hover only knows the
+    // topmost item, so moving onto the strip looked like "the mouse left" and made them blink)
+    background: Play.full ? black : transparent;
+    // 10 Nov: the window's title bar (top-h tall) stays lit and live with a clip open - the dim layer, the
+    // "click beside = close" area and the key scope all start below it (fullscreen: the whole window as before)
+    in property <length> top-h: 52px;
+    property <length> dim-y: Play.full || inl || mini ? 0 : root.top-h;
+    // the small player in the Storage window's list (28 Dec 2026): a card with the video and, next to it, the actions; the list stays around it
+    in property <bool> mini;
+    callback mini-esc();
+    // room for the tags, the note and the details too
+    property <bool> mini-tall: root.height >= 430px;
+    // playing inside Home's picture (not fullscreen)
+    property <bool> inl: Play.inline && !Play.full;
+    // the monitor button in the bar: only where the panel with the map isn't shown
+    property <bool> mon-btn: Mons.boxes.length > 1 && !Play.mpv-osd && (!root.mon-side || Play.full || root.inl);
+    // the panel has room for the map: what else is in it (with an open note) takes about 560 px
+    property <bool> mon-side: root.side-on && !root.mini && root.height - root.top-h >= 580px + Mons.used-h * (root.side-w - 28px) / Mons.map-w;
+
+    public function take-focus() {
+        fs.focus();
+    }
+
+    if mini: Rectangle {
+        background: T.panel;
+        border-radius: T.r-l;
+        border-width: 1phx;
+        border-color: T.accent.with-alpha(0.35);
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 6px;
+        drop-shadow-color: #00000080;
+        TouchArea {
+            clicked => { fs.focus(); }
+            scroll-event(e) => { accept }
+        }
+    }
+    if !Play.full && !inl && !mini: Rectangle {
+        y: root.dim-y;
+        height: root.height - root.dim-y;
+        // 11 Nov 2026: a light page showed through 73 % (its header ran into the clip's title, its text
+        // under the side panel) - light themes (text #16161c, settings.rs theme_vars) get 90 %
+        background: T.text == #16161c ? #0b0b0fe6 : #0b0b0fbb;
+    }
+    // click beside the video = close (not inside Home's picture)
+    if !inl && !mini: TouchArea {
+        y: root.dim-y;
+        height: root.height - root.dim-y;
+        clicked => {
+            if (!Play.full) {
+                Play.close();
+            }
+        }
+        // the wheel never reaches the page behind
+        scroll-event(e) => { accept }
+    }
+    // (below the title bar too: an unfocused FocusScope eats the first click to take focus - that was Record / Save clip)
+    fs := FocusScope {
+        y: root.dim-y;
+        height: root.height - root.dim-y;
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                if (Play.h0 >= 0) {
+                    Play.h0 = -1;
+                    Play.h1 = -1;
+                } else if (Play.full) {
+                    Play.toggle-full();
+                } else if (inl) {
+                    Play.act("inline-stop"); // Home: back to the paused frame
+                } else if (mini) {
+                    root.mini-esc();
+                } else {
+                    Play.close();
+                }
+                return accept;
+            }
+            if (e.text == " ") {
+                Play.toggle-pause();
+                return accept;
+            }
+            // YouTube-style K = play / pause (Echo's KeyK)
+            if (e.text == "k" || e.text == "K") {
+                Play.toggle-pause();
+                return accept;
+            }
+            // ← / → in Home's picture (not fullscreen): Home's other clips, always (12 Nov 2026). Everywhere else
+            // they seek 5 s (Ctrl 2.5 s); Home's player in fullscreen also goes to Home's previous / next clip with a
+            // press at the very start / end (main.rs seek-rel)
+            if (inl && (e.text == Key.LeftArrow || e.text == Key.RightArrow)) {
+                if (e.text == Key.LeftArrow) { Play.prev(); } else { Play.next(); }
+                return accept;
+            }
+            if (e.text == Key.LeftArrow) {
+                if (e.modifiers.shift) {
+                    Play.prev();
+                } else {
+                    Play.seek-rel(e.modifiers.control ? -2.5 : -5);
+                }
+                return accept;
+            }
+            if (e.text == Key.RightArrow) {
+                if (e.modifiers.shift) {
+                    Play.next();
+                } else {
+                    Play.seek-rel(e.modifiers.control ? 2.5 : 5);
+                }
+                return accept;
+            }
+            if (e.text == "j" || e.text == "J") {
+                Play.seek-rel(-10);
+                return accept;
+            }
+            if (e.text == "l" || e.text == "L") {
+                Play.seek-rel(10);
+                return accept;
+            }
+            if (e.text == "m" || e.text == "M") {
+                Play.toggle-mute();
+                return accept;
+            }
+            if (e.text == "t" || e.text == "T") {
+                if (Play.trimming) {
+                    Play.trim-cancel();
+                } else {
+                    Play.trimming = true;
+                    Play.trim-changed(false);
+                }
+                return accept;
+            }
+            // I / O = trim start / end at the play head (starts trimming)
+            if (e.text == "i" || e.text == "I") {
+                Play.trimming = true;
+                Play.t0 = clamp(Play.progress, 0, Play.t1 - 0.01);
+                Play.trim-changed(false);
+                return accept;
+            }
+            if (e.text == "o" || e.text == "O") {
+                Play.trimming = true;
+                Play.t1 = clamp(Play.progress, Play.t0 + 0.01, 1);
+                Play.trim-changed(false);
+                return accept;
+            }
+            if (e.text == "f" || e.text == "F") {
+                Play.toggle-full();
+                return accept;
+            }
+            // 9 Nov: S at two spots = cut out the part between (first S marks the play head, second cuts)
+            if (e.text == "s" || e.text == "S") {
+                if (Play.h0 < 0) {
+                    Play.h0 = Play.progress;
+                    Play.h1 = Play.progress;
+                } else {
+                    Play.h1 = Play.progress;
+                    Play.cut();
+                }
+                return accept;
+            }
+            if ((e.text == "x" || e.text == "X") && Play.h0 >= 0) {
+                Play.cut();
+                return accept;
+            }
+            if (e.text == "e" || e.text == "E") {
+                Play.act("edit");
+                return accept;
+            }
+            if (e.text == "p" || e.text == "P") {
+                Play.act("frame");
+                return accept;
+            }
+            if (e.text == Key.Delete) {
+                Play.act("delete");
+                return accept;
+            }
+            reject
+        }
+    }
+
+    // ---- top bar (#player .bar): title, then groups: share · edit · file, Close ----
+    // clicks on the bar's empty space aren't "beside the video" (behind the row: inside it, this took a stretchy slot
+    // and pushed the clip name toward the middle - 9 Nov)
+    if !Play.full && !inl && !mini: TouchArea {
+        x: root.vx;
+        y: root.vy - 50px;
+        width: root.vw;
+        height: 36px;
+    }
+    // 11 Nov 2026: with the side panel on, every action is in the panel - the top keeps the title and a ✕
+    if !Play.full && !inl && !mini && root.side-on: HorizontalLayout {
+        x: root.vx;
+        y: root.vy - 50px;
+        width: root.vw;
+        height: 36px;
+        spacing: 6px;
+        Text {
+            text: Play.title;
+            font-size: T.fs-l;
+            font-weight: 600 + T.fw;
+            color: #f5f5f7;
+            overflow: elide;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            min-width: 140px;
+        }
+        Btn {
+            icon: Ic.x;
+            tip: Tr.t("Close (Esc)");
+            clicked => { Play.close(); }
+        }
+    }
+    // in a language with long words the row is wider than the video: it moves left, so Close stays in the window,
+    // and in the smallest windows the clip's name gives up to 70 px
+    if !Play.full && !inl && !mini && !root.side-on: HorizontalLayout {
+        x: max(8px, min(root.vx, root.width - self.width - 12px));
+        y: root.vy - 50px;
+        width: max(root.vw, self.min-width, min(self.min-width + 70px, root.width - 20px));
+        height: 36px;
+        spacing: 6px;
+        Text {
+            text: Play.title;
+            font-size: T.fs-l;
+            font-weight: 600 + T.fw;
+            // 11 Nov 2026: it sits on the dark dim layer in every theme - near-black (the Light theme's
+            // text colour) melted into the dimmed page header behind it
+            color: #f5f5f7;
+            overflow: elide;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            min-width: 70px;
+        }
+        copy := HorizontalLayout {
+            spacing: 0;
+            Btn {
+                text: Tr.t("Copy");
+                icon: Ic.copy;
+                left-half: true;
+                clicked => {
+                    if (self.ctrl) {
+                        cm.show();
+                    } else {
+                        Play.act("copy");
+                    }
+                }
+            }
+            Btn {
+                icon: Ic.down;
+                right-half: true;
+                clicked => { cm.show(); }
+            }
+            cm := PopupWindow {
+                x: 0;
+                y: 42px;
+                // own size: Slint tests clicks against it (none = every click 'outside', fell through)
+                width: cmb.preferred-width;
+                height: cmb.preferred-height;
+                close-policy: close-on-click-outside;
+                cmb := CopyMenuBody {
+                    size-text: Mons.copy-size != "" ? Mons.copy-size : Play.size-text;
+                    about: Mons.copy-size != "" && Mons.copy-about;
+                    CopyFitRows { }
+                    picked(k) => {
+                        cm.close();
+                        Play.act("copy:" + k);
+                        fs.focus();
+                    }
+                    cancel => {
+                        cm.close();
+                        fs.focus();
+                    }
+                }
+            }
+        }
+        if Cm.links: sharebtn := Btn {
+            text: Tr.t("Share");
+            icon: Ic.share;
+            tip: Tr.t("Upload and copy a link that plays in Discord");
+            clicked => {
+                Cm.open = false;
+                Play.act("share");
+                if (Cm.open) {
+                    Cm.open = false;
+                    sharepop.show();
+                }
+            }
+            sharepop := PopupWindow {
+                // drops down from the button's left edge, just below it (like the Copy menu)
+                x: 0;
+                y: sharebtn.height + 6px;
+                // own size: Slint tests clicks against it (none = every click 'outside')
+                width: sharepopb.preferred-width;
+                height: sharepopb.preferred-height;
+                close-policy: close-on-click-outside;
+                sharepopb := CloudMenuBody {
+                    done => { sharepop.close(); }
+                }
+            }
+        }
+        if Cm.here: cloudbtn := Btn {
+            icon: Ic.cloud;
+            tip: Tr.t("Cloud: upload, free up space, download, delete");
+            clicked => {
+                Cm.open = false;
+                Play.act("cloud");
+                if (Cm.open) {
+                    Cm.open = false;
+                    cloudpop.show();
+                }
+            }
+            cloudpop := PopupWindow {
+                // drops down from the button's left edge, just below it (like the Copy menu)
+                x: 0;
+                y: cloudbtn.height + 6px;
+                // own size: Slint tests clicks against it (none = every click 'outside')
+                width: cloudpopb.preferred-width;
+                height: cloudpopb.preferred-height;
+                close-policy: close-on-click-outside;
+                cloudpopb := CloudMenuBody {
+                    done => { cloudpop.close(); }
+                }
+            }
+        }
+        // group divider
+        Rectangle {
+            width: 23px;
+            Rectangle {
+                x: 10px;
+                width: 1phx;
+                y: 4px;
+                height: parent.height - 8px;
+                background: T.line;
+            }
+        }
+        Btn {
+            text: Tr.t("Trim");
+            icon: Ic.trim;
+            active: Play.trimming;
+            tip: Tr.t("Trim (T)");
+            clicked => {
+                if (Play.trimming) {
+                    Play.trim-cancel();
+                } else {
+                    Play.trimming = true;
+                    Play.trim-changed(false);
+                }
+            }
+        }
+        Btn {
+            text: Tr.t("Edit");
+            icon: Ic.edit;
+            tip: Tr.t("Open in editor (E)");
+            clicked => { Play.act("edit"); }
+        }
+        Btn {
+            icon: Ic.frame;
+            tip: Tr.t("Save this frame as a picture + copy it (P)");
+            clicked => { Play.act("frame"); }
+        }
+        Btn {
+            icon: Ic.image;
+            tip: Tr.t("Use this frame as the clip's thumbnail");
+            clicked => { Play.act("thumb"); }
+        }
+        mp3btn := Btn {
+            icon: Ic.music;
+            tip: Tr.t("Save the sound as MP3 or WAV + copy it");
+            clicked => { mp3pop.show(); }
+        }
+        // Echo's MP3 popup: two rows, just below the button
+        mp3pop := PopupWindow {
+            x: mp3btn.x;
+            y: mp3btn.y + mp3btn.height + 4px;
+            width: max(230px, mp3l.preferred-width);
+            height: mp3l.preferred-height;
+            close-policy: close-on-click-outside;
+            mp3popb := MenuIn {
+                background: T.panel;
+                border-radius: T.r-l;
+                border-width: 1phx;
+                border-color: T.line;
+                drop-shadow-blur: 40px;
+                drop-shadow-offset-y: 14px;
+                drop-shadow-color: #000000aa;
+                EdgeLight { radius: parent.border-radius; panel: T.panel; accent: T.accent; }
+                TouchArea { }
+            }
+            mp3l := VerticalLayout {
+                y: mp3popb.y; opacity: mp3popb.opacity;
+                padding: 6px;
+                MenuRow {
+                    icon: Ic.music; text: Tr.t("Save as MP3");
+                    clicked => {
+                        mp3pop.close();
+                        Play.act("audio");
+                        fs.focus();
+                    }
+                }
+                MenuRow {
+                    icon: Ic.vol; text: Tr.t("Save as WAV (sound effects)");
+                    clicked => {
+                        mp3pop.close();
+                        Play.act("wav");
+                        fs.focus();
+                    }
+                }
+            }
+        }
+        Rectangle {
+            width: 23px;
+            Rectangle {
+                x: 10px;
+                width: 1phx;
+                y: 4px;
+                height: parent.height - 8px;
+                background: T.line;
+            }
+        }
+        Btn {
+            icon: Ic.folder;
+            tip: Tr.t("Show in folder");
+            clicked => { Play.act("folder"); }
+        }
+        Btn {
+            icon: Ic.del;
+            red: true;
+            danger: true;
+            tip: Tr.t("Delete (Del)");
+            clicked => { Play.act("delete"); }
+        }
+        Rectangle { width: 4px; }
+        Btn {
+            text: Tr.t("Close");
+            clicked => { Play.close(); }
+        }
+    }
+    // ---- .pwrap: video + strip + controls in one panel ----
+    if !Play.full: Rectangle {
+        x: root.vx - (Play.full ? 0 : 1px);
+        y: root.vy - (Play.full ? 0 : 1px);
+        width: root.vw + (Play.full ? 0 : 2px);
+        height: root.vh + root.strip-h + root.ctl-h + (Play.full ? 0 : 2px);
+        background: T.panel;
+        border-width: Play.full ? 0 : 1px;
+        // like Medal: a faint white outline so the popup's edges read clearly against the dimmed library -
+        // one outline around video + strip + controls (no separate video / bar boxes)
+        border-color: #ffffff26;
+        border-radius: Play.full ? 0 : T.r-l;
+        // softer (11 Nov 2026): 80 % black pushed 20 px down read as a hard black band under the player
+        drop-shadow-blur: Play.full || inl || mini ? 0 : 36px;
+        drop-shadow-offset-y: Play.full || inl || mini ? 0 : 8px; // no blur = no shadow at all: Skia would draw a hard bar under the player
+        drop-shadow-color: #00000073;
+        TouchArea { scroll-event(e) => { inl ? EventResult.reject : EventResult.accept } } // inside the player panel: not "beside the video"
+    }
+    // the video
+    Rectangle {
+        x: root.vx;
+        y: root.vy;
+        width: root.vw;
+        height: root.vh;
+        background: black;
+        // one radius for all corners: a per-corner radius + clip draws through a cached layer -> stale/black video
+        border-radius: Play.full ? 0 : T.r-l - 1px;
+        clip: true;
+        Image {
+            x: 0;
+            y: 0;
+            // same texture, new content: an invisible change makes Slint redraw it. (NOT opacity 1.0/0.999 like
+            // opacity < 1 draws through a cached layer, so every other frame showed an old picture)
+            width: parent.width - (Play.tick ? 0px : 0.01px);
+            height: parent.height;
+            source: Play.frame;
+            image-fit: fill;
+        }
+        // opening a clip: its thumbnail instead of black / the previous clip's last picture
+        if Play.poster-on: Rectangle {
+            background: black;
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: Play.poster;
+                image-fit: contain;
+            }
+        }
+        // keys and mouse buttons the clip noted (keys.slint)
+        KeysOver { }
+        // Windows - the video window is parked while a menu covers it; its picture stays here
+        OverStill { }
+        // Echo's #pload - "Loading from the cloud…" / "Downloading from the cloud…" + a bar along
+        // the bottom of the video (Windows window mode: main.rs parks mpv's window meanwhile, so this shows)
+        if Play.cl-on: Rectangle {
+            background: #000000aa;
+            VerticalLayout {
+                alignment: center;
+                spacing: 10px;
+                Text {
+                    text: Tr.t(Play.cl-title);
+                    font-size: T.fs-l;
+                    font-weight: 700 + T.fw;
+                    color: #ffffff;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: Tr.t(Play.cl-sub);
+                    font-size: T.fs-m;
+                    color: #a1a1aa;
+                    horizontal-alignment: center;
+                }
+            }
+            Rectangle {
+                y: parent.height - 6px;
+                height: 6px;
+                background: #ffffff1a;
+                clip: true;
+                Rectangle {
+                    // .ind: a 30 % piece sliding along while nothing is known, once every 1.4 s. 7 Dec 2026: it moved
+                    // from a 30 ms Timer in 2.7 % steps - ~60 px jumps on a wide player at most 33 times a second,
+                    // which looked like 5-10 fps (the window wasn't held: no slow mpv call, no stall in the log). Now
+                    // it's placed on every frame the screen draws. animation-tick() redraws the window at the
+                    // monitor's rate, which the spinners avoid - fine here: only while a stream starts (seconds, at
+                    // most 15 before Echo downloads instead), and the video under it isn't playing yet.
+                    property <float> run: Play.cl-pct < 0 ? Math.mod(animation-tick() / 1400ms, 1.0) : 0; // no tick for a known %
+                    x: Play.cl-pct < 0 ? (self.run * 1.3 - 0.3) * parent.width : 0;
+                    width: Play.cl-pct < 0 ? parent.width * 0.3 : parent.width * min(1, Play.cl-pct);
+                    // one steady motion: the buffering bar gets a new value 4x a second (cloud_live.rs player_tick) - with
+                    // 100 ms it moved 100 ms, then stood 150 ms ("laggy", 12 Nov 2026); downloads (50 ms tick, smoothed
+                    // bytes - dl_smooth.rs) glide the same way, about a quarter second behind
+                    animate width { duration: 250ms; easing: linear; }
+                    background: T.accent;
+                }
+            }
+        }
+        videota := TouchArea {
+            // wheel = zoom toward the mouse (up to 8x), drag = pan while zoomed; a drag is never a click
+            property <bool> panned;
+            property <length> px0;
+            property <length> py0;
+            mouse-cursor: Play.full && !Play.ui-on ? MouseCursor.none : MouseCursor.default; // the arrow stays while zoomed too (28 Dec 2026)
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) {
+                    if (e.button == PointerEventButton.left) { tw.down(); }
+                    self.panned = false;
+                    self.px0 = self.mouse-x;
+                    self.py0 = self.mouse-y;
+                    // 11 Nov 2026: a click on the video takes the keys back from the Title / Tags / Note
+                    // boxes (Space / P went into the title). Like any click away, it ends the title edit.
+                    fs.focus();
+                }
+            }
+            moved => {
+                if (self.pressed && Play.zoomed && (self.panned || abs(self.mouse-x - self.px0) + abs(self.mouse-y - self.py0) > 4px)) {
+                    self.panned = true;
+                    Play.pan((self.mouse-x - self.px0) / max(1px, self.width), (self.mouse-y - self.py0) / max(1px, self.height));
+                    self.px0 = self.mouse-x;
+                    self.py0 = self.mouse-y;
+                }
+            }
+            scroll-event(e) => {
+                if (e.delta-y != 0 && !e.modifiers.control) {
+                    // the amount, in notches: main.rs hands one wheel notch out as many small glide steps (160 px in
+                    // all) - counting each step as a notch jumped to 8x at once
+                    Play.zoom(e.delta-y / 160px, self.mouse-x / max(1px, self.width), self.mouse-y / max(1px, self.height));
+                    return accept;
+                }
+                reject
+            }
+            clicked => {
+                if (!self.panned) {
+                    Play.toggle-pause();
+                }
+            }
+            double-clicked => { if (tw.quick) { Play.toggle-full(); } }
+            tw := Twice { }
+        }
+    }
+    // 9 Nov: a slightly brighter outline hugging the clip itself (top, sides AND where it meets the strip).
+    // Drawn 1 px OUTSIDE the picture: in window mode mpv's own window covers the picture, nothing Slint draws inside
+    // it would show. The panel's fainter border around everything stays.
+    if !Play.full: Rectangle {
+        z: 5; // above the strip (drawn later), else it hides the bottom line
+        x: root.vx - 1px;
+        y: root.vy - 1px;
+        width: root.vw + 2px;
+        height: root.vh + 2px;
+        border-width: 1phx;
+        border-color: #ffffff30; // toned down (asked: "a bit less on the actual player")
+        border-radius: T.r-l;
+    }
+    if Play.has-prev && !Play.full && !inl && !mini: NavArrow {
+        // next to the video, not on the dimmed sidebar
+        x: max(8px, root.vx - self.width - 14px);
+        y: (root.height - self.height) / 2;
+        icon: Ic.prev;
+        tip: Tr.t("Previous clip (Shift+←)");
+        clicked => { Play.prev(); }
+    }
+    if Play.has-next && !Play.full && !inl && !mini: NavArrow {
+        // beside the panel, as the other one is beside the clip
+        x: root.side-on ? min(root.width - self.width - 8px, root.side-x + root.side-w + 14px) : root.width - self.width - 18px;
+        y: (root.height - self.height) / 2;
+        icon: Ic.next;
+        tip: Tr.t("Next clip (Shift+→)");
+        clicked => { Play.next(); }
+    }
+
+    // strip + controls (fullscreen: over the video, fading out when the mouse rests)
+    chrome := Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        // mpv draws them (fullscreen, Windows window mode): invisible here, but still there for the mouse
+        opacity: Play.mpv-osd ? 0 : root.show-ui ? 1 : 0;
+        animate opacity { duration: 250ms; enabled: T.motion; }
+        visible: Play.mpv-osd ? root.show-ui : self.opacity > 0.01;
+        // fullscreen: a soft fade above the strip; the controls area counts as "on the controls"
+        if Play.full: Rectangle {
+            x: root.vx;
+            y: root.bar-y - 40px;
+            width: root.vw;
+            height: 40px;
+            background: @linear-gradient(180deg, #00000000 0%, #000000aa 100%);
+        }
+        cta := TouchArea {
+            x: root.vx;
+            y: root.bar-y;
+            width: root.vw;
+            height: root.strip-h + root.ctl-h;
+        }
+        // 12 Nov 2026 (no hard split to grey, a fade all the way): ONE background for the strip
+        // and the bar under it - the strip's colour at the top fading into the bar's deep theme shade at the bottom
+        // (Light: light grey -> white -> a faint lavender); the strip and the bar draw no background of their own
+        if !Play.full: Rectangle {
+            x: root.vx;
+            y: root.bar-y;
+            width: root.vw;
+            height: root.strip-h + root.ctl-h;
+            // both corners like the panel's outline (8 Dec 2026: the right one was the smaller r-m and stuck out
+            // past the outline's curve - a cut-off line and a stepped corner)
+            border-bottom-left-radius: T.r-l - 1px;
+            border-bottom-right-radius: T.r-l - 1px;
+            background: T.text == #16161c
+                ? @linear-gradient(180deg, #f4f4f7 0%, #ffffff 45%, T.accent.mix(#ffffff, 0.06) 100%)
+                : @linear-gradient(180deg, #15151b 0%, #0e0e12 45%, T.accent.mix(#0d0d10, 0.14) 100%);
+        }
+        // ---- .pstrip: the filmstrip seek bar ----
+        Rectangle {
+            x: root.vx;
+            y: root.bar-y;
+            width: root.vw;
+            height: root.strip-h;
+            // (outside fullscreen: the one background above)
+            background: Play.full ? #000000aa : transparent;
+            Rectangle {
+                height: 1phx;
+                y: 0;
+                background: #ffffff14;
+            }
+            // Echo's #pup - the upload's bar, right under the video (mpv's window can't be drawn over)
+            if Play.up-on: Rectangle {
+                y: 0;
+                height: 4px;
+                background: #00000088;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * min(1, Play.up-pct);
+                    animate width { duration: 600ms; easing: ease-out; }
+                    background: #4cc2ff;
+                }
+            }
+        }
+        seek := Rectangle {
+            x: root.vx + 18px;
+            y: root.bar-y + 14px;
+            width: root.vw - 36px;
+            height: 46px;
+            border-radius: T.r-m;
+            background: T.text == #16161c && !Play.full ? #dcdce3 : #2a2a32; // Light: light grey behind the pictures
+            clip: true;
+            // "" / "seek" / "hl" / "t0" / "t1" / "part?" (pressed inside the kept part, not moved yet) / "part" (moves it)
+            property <string> drag: "";
+            // where the kept part was pressed, and its two ends at that moment
+            property <float> grab: 0;
+            property <float> grab-t0: 0;
+            property <float> grab-t1: 1;
+            property <bool> part: Play.t0 > 0 || Play.t1 < 1;
+            // the mouse is on the kept part; the play head keeps 6 px of its own, so it can still be dragged there
+            property <bool> on-part: part && sa.mouse-x > self.width * Play.t0 && sa.mouse-x < self.width * Play.t1 && abs(sa.mouse-x - self.width * shown) > 6px;
+            property <float> drag-frac: 0;
+            property <string> tip-mark: "";   // label of the mark under the mouse ("" = none)
+            property <int> tip-idx: -1;
+            property <float> hover: clamp(sa.mouse-x / max(1px, self.width), 0, 1);
+            // Rust moves it every frame while playing (pl_clock.rs, snap); the glide is for the rest
+            property <float> glide: Play.line;
+            animate glide {
+                duration: Play.snap ? 0ms : 250ms;
+                easing: linear;
+            }
+            property <float> shown: drag == "seek" ? drag-frac : glide;
+            property <int> n: max(1, round(self.width / (self.height * 16 / 9)));
+            property <float> min-gap: Play.duration > 0 ? 0.5 / Play.duration : 0.02;
+            // the frames
+            if Play.sheet-ok: HorizontalLayout {
+                spacing: 0;
+                for i in seek.n: Image {
+                    property <int> f: min(Play.tiles.length - 1, floor((i + 0.5) * Play.tiles.length / seek.n));
+                    source: Play.tiles[f];
+                    image-fit: cover;
+                }
+            }
+            // dimmed so it reads as UI, brighter on hover
+            Rectangle {
+                background: sa.has-hover || seek.drag != "" ? #0000003b : #00000070;
+                animate background { duration: T.fade; enabled: T.motion && !T.rgb-live; }
+            }
+            // outside the trim selection
+            Rectangle {
+                x: 0;
+                width: parent.width * Play.t0;
+                background: #000000a0;
+            }
+            Rectangle {
+                x: parent.width * Play.t1;
+                width: parent.width * (1 - Play.t1);
+                background: #000000a0;
+            }
+            // cut-out parts: nearly black, striped, skipped while playing
+            for k in floor(Play.cuts.length / 2): Rectangle {
+                x: parent.width * Play.cuts[k * 2];
+                width: parent.width * (Play.cuts[k * 2 + 1] - Play.cuts[k * 2]);
+                background: #000000d8;
+                clip: true;
+                for s in ceil(self.width / 10px) + 6: Path {
+                    x: (s - 6) * 10px;
+                    width: 60px;
+                    height: parent.height;
+                    viewbox-width: 60;
+                    viewbox-height: 46;
+                    commands: "M0 46 L46 0";
+                    stroke: #ff5a5a40;
+                    stroke-width: 1.5px;
+                }
+                Rectangle { x: 0; width: 1.5px; background: #ff5a5acc; }
+                Rectangle { x: parent.width - 1.5px; width: 1.5px; background: #ff5a5acc; }
+            }
+            // the highlight (Shift+drag): X cuts it
+            if Play.h0 >= 0: Rectangle {
+                x: parent.width * min(Play.h0, Play.h1);
+                width: max(2px, parent.width * abs(Play.h1 - Play.h0));
+                background: T.hi.with-alpha(0.22);
+                Rectangle { y: 0; height: 2px; background: T.hi; }
+                Rectangle { y: parent.height - 2px; height: 2px; background: T.hi; }
+            }
+            // selection outline while trimming
+            if Play.trimming: Rectangle {
+                x: parent.width * Play.t0;
+                width: parent.width * (Play.t1 - Play.t0);
+                border-width: 2px;
+                border-color: #ffffffd9;
+            }
+            // 9 Nov: a light line along the top and bottom of the kept part, joining the two ends (the ends are
+            // the sides) - not while trimming, the white outline is there then
+            if !Play.trimming: Rectangle {
+                x: parent.width * Play.t0 + 12px;
+                y: 0;
+                width: max(0px, parent.width * (Play.t1 - Play.t0) - 24px);
+                height: 2px;
+                background: #ffffff8c;
+            }
+            if !Play.trimming: Rectangle {
+                x: parent.width * Play.t0 + 12px;
+                y: parent.height - 2px;
+                width: max(0px, parent.width * (Play.t1 - Play.t0) - 24px);
+                height: 2px;
+                background: #ffffff8c;
+            }
+            // progress line at the bottom
+            Rectangle {
+                x: 0;
+                y: parent.height - 4px;
+                height: 4px;
+                width: parent.width * seek.shown;
+                background: T.accent;
+            }
+            // marks: plain bookmarks as yellow triangles, auto-clip events as a coloured badge with their icon
+            for i in Play.marks.length: Rectangle {
+                property <length> cx: parent.width * clamp(Play.marks[i].t / max(0.01, Play.duration), 0, 1);
+                property <bool> near: sa.has-hover && abs(sa.mouse-x - self.cx) < 9px;
+                x: self.cx - 9px;
+                y: 0;
+                width: 18px;
+                height: parent.height;
+                background: transparent;
+                if Play.marks[i].k == "": Path {
+                    x: 3px;
+                    y: 0;
+                    width: 12px;
+                    height: 8px;
+                    viewbox-width: 12;
+                    viewbox-height: 8;
+                    commands: "M0 0 L12 0 L6 8 Z";
+                    fill: #ffd84d;
+                    stroke: #00000088;
+                    stroke-width: 1phx;
+                }
+                if Play.marks[i].k != "": MarkBadge {
+                    x: 0;
+                    y: (parent.height - self.height) / 2;
+                    kind: Play.marks[i].k;
+                }
+                changed near => {
+                    if (self.near) {
+                        seek.tip-idx = i;
+                        seek.tip-mark = Play.marks[i].k == "" || Play.marks[i].l == "" ? Tr.t("Bookmark") : Tr.t(Play.marks[i].l);
+                        Tip.on = false;
+                    } else if (seek.tip-idx == i) {
+                        seek.tip-idx = -1;
+                        seek.tip-mark = "";
+                        Tip.on = false;
+                    }
+                }
+            }
+            // deaths (red, the same shape: a game's auto-clips put them there)
+            for m in Play.deaths: Path {
+                x: parent.width * clamp(m / max(0.01, Play.duration), 0, 1) - 6px;
+                y: 0;
+                width: 12px;
+                height: 8px;
+                viewbox-width: 12;
+                viewbox-height: 8;
+                commands: "M0 0 L12 0 L6 8 Z";
+                fill: #ff5a5a;
+                stroke: #00000088;
+                stroke-width: 1phx;
+            }
+            // play head
+            Rectangle {
+                x: parent.width * seek.shown - 1.5px;
+                width: 3px;
+                border-radius: self.width / 2;
+                background: white;
+                drop-shadow-blur: 6px;
+                drop-shadow-color: black;
+            }
+            // trim handles (always there - drag one to start trimming)
+            Rectangle {
+                x: parent.width * Play.t0;
+                width: 12px;
+                // the strip's own corner (r-m): with the smaller r-s the strip cut a second curve into it (8 Dec 2026)
+                border-top-left-radius: T.r-m;
+                border-bottom-left-radius: T.r-m;
+                // white like the line along the kept part (was the highlight colour)
+                background: #ffffffd9;
+                Rectangle {
+                    x: 5px;
+                    width: 2px;
+                    y: 14px;
+                    height: parent.height - 28px;
+                    border-radius: self.width / 2;
+                    background: #00000080;
+                }
+            }
+            Rectangle {
+                x: parent.width * Play.t1 - 12px;
+                width: 12px;
+                border-top-right-radius: T.r-m;
+                border-bottom-right-radius: T.r-m;
+                // white like the line along the kept part (was the highlight colour)
+                background: #ffffffd9;
+                Rectangle {
+                    x: 5px;
+                    width: 2px;
+                    y: 14px;
+                    height: parent.height - 28px;
+                    border-radius: self.width / 2;
+                    background: #00000080;
+                }
+            }
+            // outline
+            Rectangle {
+                border-radius: T.r-m;
+                border-width: 1phx;
+                border-color: #ffffff2e;
+            }
+            sa := TouchArea {
+                mouse-cursor: abs(self.mouse-x - parent.width * Play.t0 - 6px) < 12px || abs(self.mouse-x - parent.width * Play.t1 + 6px) < 12px ? MouseCursor.ew-resize : seek.drag == "part" ? MouseCursor.grabbing : seek.on-part ? MouseCursor.grab : MouseCursor.pointer;
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                        let f = clamp(self.mouse-x / self.width, 0, 1);
+                        if (e.modifiers.shift) {
+                            // highlight a part (X cuts it, Esc clears)
+                            seek.drag = "hl";
+                            Play.h0 = f;
+                            Play.h1 = f;
+                        } else if (abs(self.mouse-x - parent.width * Play.t0 - 6px) < 14px) {
+                            seek.drag = "t0";
+                            Play.trimming = true;
+                        } else if (abs(self.mouse-x - parent.width * Play.t1 + 6px) < 14px) {
+                            seek.drag = "t1";
+                            Play.trimming = true;
+                        } else if (seek.on-part) {
+                            seek.grab = f;
+                            seek.grab-t0 = Play.t0;
+                            seek.grab-t1 = Play.t1;
+                            seek.drag = "part?";
+                        } else {
+                            seek.drag = "seek";
+                            seek.drag-frac = f;
+                            Play.seek(f, true);
+                        }
+                    }
+                    if (e.kind == PointerEventKind.up && seek.drag != "") {
+                        if (seek.drag == "hl") {
+                            if (abs(Play.h1 - Play.h0) < seek.min-gap) {
+                                Play.h0 = -1;
+                                Play.h1 = -1;
+                            } else {
+                                let lo = min(Play.h0, Play.h1);
+                                Play.h1 = max(Play.h0, Play.h1);
+                                Play.h0 = lo;
+                            }
+                        } else if (seek.drag == "seek" || seek.drag == "part?") {
+                            // a plain click on the kept part still jumps there
+                            Play.seek(clamp(self.mouse-x / self.width, 0, 1), false);
+                        } else {
+                            Play.trim-changed(false);
+                        }
+                        seek.drag = "";
+                    }
+                }
+                moved => {
+                    let f = clamp(self.mouse-x / self.width, 0, 1);
+                    if (seek.drag == "hl") {
+                        Play.h1 = f;
+                    }
+                    if (seek.drag == "seek") {
+                        seek.drag-frac = f;
+                        Play.seek(f, true);
+                    }
+                    // a few px of slack, so a click with a shaky hand stays a click
+                    if (seek.drag == "part?" && abs(f - seek.grab) * self.width > 4px) {
+                        seek.drag = "part";
+                        Play.trimming = true;
+                    }
+                    if (seek.drag == "part") {
+                        // both ends move by the same amount and stop at the clip's start and end: the length stays
+                        let by = clamp(f - seek.grab, -seek.grab-t0, 1 - seek.grab-t1);
+                        Play.t0 = seek.grab-t0 + by;
+                        Play.t1 = seek.grab-t1 + by;
+                        Play.trim-changed(true);
+                    }
+                    if (seek.drag == "t0") {
+                        Play.t0 = clamp(f, 0, Play.t1 - seek.min-gap);
+                        Play.trim-changed(true);
+                    }
+                    if (seek.drag == "t1") {
+                        Play.t1 = clamp(f, Play.t0 + seek.min-gap, 1);
+                        Play.trim-changed(true);
+                    }
+                }
+            }
+            // Echo's title on the strip (or the label of the mark under the mouse)
+            TipArea {
+                text: seek.tip-mark != "" ? seek.tip-mark : (seek.on-part ? Tr.t("Click to jump · drag to move this part") : Tr.t("Click to jump · drag the ends to trim"));
+                hover: sa.has-hover && !sa.pressed && seek.drag == "";
+            }
+            // a small x in the middle of each cut: click = put it back
+            for k in floor(Play.cuts.length / 2): Rectangle {
+                property <length> cx: parent.width * (Play.cuts[k * 2] + Play.cuts[k * 2 + 1]) / 2;
+                visible: parent.width * (Play.cuts[k * 2 + 1] - Play.cuts[k * 2]) > 24px;
+                x: self.cx - 10px;
+                y: (parent.height - 20px) / 2;
+                width: 20px;
+                height: 20px;
+                border-radius: self.height / 2;
+                background: ub.has-hover ? #ff5a5a : #000000b0;
+                border-width: 1phx;
+                border-color: #ff5a5acc;
+                Path {
+                    width: 8px;
+                    height: 8px;
+                    viewbox-width: 8;
+                    viewbox-height: 8;
+                    commands: "M0 0 L8 8 M8 0 L0 8";
+                    stroke: white;
+                    stroke-width: 1.5px;
+                }
+                ub := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { Play.uncut(k); }
+                }
+            }
+        }
+        // 8 Dec 2026: the strip's rounded cut (clip) is drawn without smoothing, so its corners came out as steps -
+        // most of all where the white trim handles sit (a tester at 115 %). A thin smoothed ring in the bar's own
+        // colour around it hides the steps. Not in fullscreen (the strip sits on the video there).
+        if !Play.full: Rectangle {
+            x: seek.x - 2px;
+            y: seek.y - 2px;
+            width: seek.width + 4px;
+            height: seek.height + 4px;
+            border-radius: T.r-m + 2px;
+            border-width: 2.5px;
+            border-color: T.text == #16161c
+                ? @linear-gradient(180deg, #f6f6f8 0%, #fefeff 100%)
+                : @linear-gradient(180deg, #141419 0%, #0f0e13 100%);
+        }
+        // hover / drag preview above the strip (#ptip)
+        if root.preview-on && !Play.mpv-osd: Rectangle {
+            x: root.preview-x;
+            y: root.preview-y;
+            width: root.pw;
+            height: root.ph;
+            border-radius: T.r-m;
+            border-width: 2px;
+            border-color: #ffffffd9;
+            background: black;
+            clip: true;
+            // pv-in: no shadow (it would fall on the strip below the video and lag behind mpv's copy)
+            drop-shadow-blur: root.pv-in ? 0px : 24px;
+            drop-shadow-offset-y: root.pv-in ? 0px : 8px;
+            drop-shadow-color: root.pv-in ? transparent : #000000cc;
+            property <float> f: seek.drag == "seek" ? seek.drag-frac : seek.drag == "t0" ? Play.t0 : seek.drag == "t1" ? Play.t1 : seek.hover;
+            property <int> n: min(Play.tiles.length - 1, floor(f * Play.tiles.length));
+            Image {
+                x: 2px;
+                y: 2px;
+                width: parent.width - 4px;
+                height: parent.height - 4px;
+                source: Play.tiles[n];
+                image-fit: fill;
+            }
+            Text {
+                y: parent.height - 24px;
+                text: Fmt.t0(f * Play.duration);
+                font-size: T.fs-s;
+                font-weight: 600 + T.fw;
+                color: white;
+                horizontal-alignment: center;
+                width: parent.width;
+            }
+        }
+
+        // ---- .ctl ----
+        Rectangle {
+            x: root.vx;
+            y: root.bar-y + root.strip-h;
+            width: root.vw;
+            height: root.ctl-h;
+            // (outside fullscreen: the one background above the strip - no second colour, no seam)
+            background: Play.full ? #000000aa : transparent;
+            border-bottom-left-radius: Play.full ? 0 : T.r-l - 1px;
+            border-bottom-right-radius: Play.full ? 0 : T.r-l - 1px;
+            // fullscreen: a click flung into the bottom-right corner exits too - only the button's square out to the
+            // screen's corner, under the button (it keeps its hover and tip)
+            if Play.full: TouchArea {
+                x: parent.width - 12px - 34px;
+                y: 10px;
+                width: 12px + 34px;
+                height: parent.height - 10px;
+                mouse-cursor: pointer;
+                clicked => { Play.toggle-full(); }
+            }
+            fit := BarFit { bar: root.vw; total: Play.dur-text; range: Fmt.t1(Play.duration) + " – " + Fmt.t1(Play.duration); cut: "· " + round(Play.duration * 10) / 10 + "s"; more: root.mon-btn ? 46px : 0px; }
+            // a narrow bar (Home's picture): first the word VOL goes, then the ticks, so the fullscreen button stays inside
+            property <length> want: 452px + (root.mon-btn ? 46px : 0px) + max(0, Play.dur-text.character-count - 4) * 17px;
+            property <bool> tight: !Play.trimming && root.vw < self.want;
+            property <bool> tighter: !Play.trimming && root.vw < self.want - 56px;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 10px;
+                padding-bottom: 10px;
+                spacing: 4px;
+                BarPlay { }
+                Rectangle { width: 6px; }
+                // current time bold, total muted
+                HorizontalLayout {
+                    spacing: 0px;
+                    // the editor's mono font
+                    if !Play.trimming || fit.time-on: Text {
+                        text: Play.time-text;
+                        font-family: "JetBrains Mono";
+                        font-size: T.fs-m;
+                        font-weight: 600 + T.fw;
+                        color: Play.full ? #ffffff : T.text;
+                        vertical-alignment: center;
+                    }
+                    if !Play.trimming || fit.total-on: Text {
+                        text: " / " + Play.dur-text;
+                        font-family: "JetBrains Mono";
+                        font-size: T.fs-m;
+                        color: Play.full ? #bbbbbb : T.muted;
+                        vertical-alignment: center;
+                    }
+                }
+                Text {
+                    // prototype stats (where Echo has nothing): codec, decoder, frames
+                    // Echo's #puplbl "☁ Uploading 40% · 1 min left" while this clip uploads
+                    text: Play.trimming ? "" : Play.up-on ? Play.up-text : !Play.show-stats ? "" : Play.stats;
+                    font-size: Play.up-on ? T.fs-s : T.fs-xs;
+                    font-weight: Play.up-on ? 600 + T.fw : 400 + T.fw;
+                    color: Play.up-on ? #4cc2ff : T.dim;
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                // .tctl - shown while trimming
+                if Play.trimming && !Play.mpv-osd: tctl := HorizontalLayout {
+                    spacing: 8px;
+                    // the whole clip: its length stands next to the time already
+                    property <bool> cut: Play.t0 > 0.0005 || Play.t1 < 0.9995 || Play.cut-sum > 0;
+                    if fit.range-on && tctl.cut: Text {
+                        max-width: self.preferred-width; // else the row's free space goes in between
+                        text: Fmt.t1(Play.t0 * Play.duration) + " – " + Fmt.t1(Play.t1 * Play.duration);
+                        font-size: T.fs-s;
+                        font-weight: 600 + T.fw;
+                        color: T.text;
+                        vertical-alignment: center;
+                    }
+                    if fit.cut-on && tctl.cut: Text {
+                        max-width: self.preferred-width;
+                        text: "· " + round(max(0, Play.t1 - Play.t0 - Play.cut-sum) * Play.duration * 10) / 10 + "s";
+                        font-size: T.fs-s;
+                        color: T.muted;
+                        vertical-alignment: center;
+                    }
+                    if fit.cut-on && tctl.cut: Rectangle { width: 4px; }
+                    SoundBtn { word: fit.sound-word; }
+                    Btn {
+                        y: 3px;
+                        small: true;
+                        text: fit.cancel-word ? Tr.t("Cancel") : "";
+                        icon: fit.cancel-word ? "" : Ic.x;
+                        tip: Tr.t("Cancel (T)");
+                        clicked => { Play.trim-cancel(); }
+                    }
+                    if fit.gif-on: Btn {
+                        y: 3px;
+                        small: true;
+                        text: Tr.t("GIF");
+                        tip: Tr.t("Make a GIF of the selection and copy it (max 30 s)");
+                        enabled: !Play.gif-busy; // Echo's #tgif.disabled while it works
+                        clicked => { Play.act("gif"); }
+                    }
+                    Btn {
+                        y: 3px;
+                        small: true;
+                        primary: true;
+                        text: Tr.t("Save");
+                        tip: Tr.t("Keep only this in the clip");
+                        enabled: !Play.busy; // Echo disables Save copy + Save while either runs
+                        clicked => { Play.act("replace"); }
+                    }
+                    Btn {
+                        y: 3px;
+                        small: true;
+                        tip: Tr.t("As a new clip, this one stays as it is");
+                        enabled: !Play.busy;
+                        text: Tr.t(Play.busy ? "Saving…" : "Save copy");
+                        clicked => {
+                            if (!Play.busy) {
+                                Play.trim-save();
+                            }
+                        }
+                    }
+                }
+                if !Play.trimming: SpeedTxt { bar: root.vw - 42px - (root.mon-btn ? 46px : 0px); }
+                Rectangle { width: tight ? 0px : 10px; }
+                // the monitors, where the panel with their map isn't there
+                if root.mon-btn: MonBtn { busy: Play.busy; buttons: !Play.trimming; }
+                if root.mon-btn: Rectangle { width: 6px; }
+                if !Play.trimming && !Play.mpv-osd: SoundBtn { word: false; }
+                if !Play.trimming && !Play.mpv-osd: Rectangle { width: 6px; }
+                if Play.trimming ? fit.vol-on : !tight: VolLbl { }
+                if Play.trimming ? fit.ticks-on : !tighter: VolTicks { }
+                Rectangle { width: tight ? 0px : 8px; }
+                Cb {
+                    icon: Play.full ? Ic2.unfs : Ic2.fs;
+                    tip: Tr.t(Play.full ? "Exit fullscreen (F)" : "Fullscreen (F)");
+                    clicked => { Play.toggle-full(); }
+                }
+            }
+        }
+    }
+
+    // ---- .phint ----
+    // the key hints stay hidden until the mouse is over their spot under the player
+    if !Play.full && !inl && !mini: Rectangle {
+        x: root.vx;
+        y: root.vy + root.vh + root.strip-h + root.ctl-h + 4px;
+        width: root.vw;
+        height: 44px;
+        hint-ta := TouchArea { }
+    Rectangle {
+        opacity: hint-ta.has-hover ? 1 : 0;
+        animate opacity { duration: 160ms; enabled: T.motion; }
+    HorizontalLayout {
+        width: self.preferred-width;
+        x: (parent.width - self.preferred-width) / 2;
+        y: 12px;
+        height: 20px;
+        spacing: 4px;
+        Kbd { text: "←"; }
+        Kbd { text: "→"; }
+        Text {
+            text: Tr.t(" skip 5 s (");
+            font-size: T.fs-s;
+            color: T.dim;
+            vertical-alignment: center;
+        }
+        Kbd { text: "Ctrl"; }
+        Text {
+            text: " 2.5 s) · ";
+            font-size: T.fs-s;
+            color: T.dim;
+            vertical-alignment: center;
+        }
+        Kbd { text: "J"; }
+        Kbd { text: "L"; }
+        Text {
+            text: " 10 s · ";
+            font-size: T.fs-s;
+            color: T.dim;
+            vertical-alignment: center;
+        }
+        Kbd { text: "M"; }
+        Text {
+            text: Tr.t(" mute · ");
+            font-size: T.fs-s;
+            color: T.dim;
+            vertical-alignment: center;
+        }
+        Kbd { text: "Shift"; }
+        Text {
+            text: "+";
+            font-size: T.fs-s;
+            color: T.dim;
+            vertical-alignment: center;
+        }
+        Kbd { text: "←"; }
+        Kbd { text: "→"; }
+        Text {
+            text: Tr.t(" previous / next clip · drag the ends of the strip to trim · ");
+            font-size: T.fs-s;
+            color: T.dim;
+            vertical-alignment: center;
+        }
+        Kbd { text: "Esc"; }
+        Text {
+            text: Tr.t(" close");
+            font-size: T.fs-s;
+            color: T.dim;
+            vertical-alignment: center;
+        }
+    }
+    }
+    }
+
+    // ---- side panel (#pside), 11 Nov 2026: a compact card with every action of the old top row ----
+    // (a solid card: Home no longer shows through). Narrow windows have no side panel: the old top row stays there.
+    // (the small player: the same, next to its video, without a card of its own)
+    if (root.side-on || mini) && !Play.full && !inl: card := Rectangle {
+        x: mini ? root.vx + root.vw + 14px : root.side-x;
+        // level with the clip's top; a tall panel in a low window starts as high as it can
+        y: mini ? root.vy : max(root.top-h + 8px, min(root.vy, root.height - sv.preferred-height - 12px));
+        width: mini ? root.width - self.x - 12px : root.side-w;
+        height: sv.preferred-height;
+        background: mini ? transparent : T.panel;
+        border-radius: T.r-l;
+        border-width: mini ? 0px : 1phx;
+        border-color: #ffffff1f;
+        drop-shadow-blur: mini ? 0px : 36px;
+        drop-shadow-offset-y: mini ? 0px : 8px;
+        drop-shadow-color: mini ? transparent : #00000073;
+        property <bool> tag-open;
+        property <bool> note-open;
+        // the small player: an open tag or note box takes the room of the details
+        property <bool> chips: !mini || (root.mini-tall && !card.tag-open && !card.note-open && Play.note == "");
+        // clicks inside the card never count as "beside the video"
+        TouchArea { scroll-event(e) => { accept } }
+        // Esc while typing a tag / note still closes the player (the text fields keep every other key)
+        FocusScope {
+            focus-on-click: false;
+            capture-key-pressed(e) => {
+                // not in the title box - there Esc puts the old name back and the player stays open
+                if (e.text == Key.Escape && !tt.has-focus) {
+                    if (mini) {
+                        // the words are saved when their box loses the keys
+                        fs.focus();
+                        return accept;
+                    }
+                    Play.close();
+                    return accept;
+                }
+                reject
+            }
+            sv := VerticalLayout {
+                padding: mini ? 0px : 14px;
+                spacing: 10px;
+                if mini: HorizontalLayout {
+                    spacing: 6px;
+                    Btn {
+                        icon: Ic.prev;
+                        enabled: Play.has-prev;
+                        tip: Tr.t("Previous clip (Shift+←)");
+                        clicked => { Play.prev(); }
+                    }
+                    Btn {
+                        icon: Ic.next;
+                        enabled: Play.has-next;
+                        tip: Tr.t("Next clip (Shift+→)");
+                        clicked => { Play.next(); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Btn {
+                        icon: Ic.x;
+                        tip: Tr.t("Close (Esc)");
+                        clicked => { Play.close(); }
+                    }
+                }
+                // Echo's #sname: edit the name here - Enter or clicking away renames the clip (the player keeps
+                // playing from the same spot), Esc puts the old name back
+                Rectangle {
+                    background: T.panel2;
+                    border-radius: T.r-m;
+                    border-width: 1phx;
+                    border-color: tt.has-focus ? T.accent : T.line;
+                    height: tt.preferred-height + 18px;
+                    TouchArea {
+                        mouse-cursor: MouseCursor.text;
+                        clicked => { tt.focus(); }
+                    }
+                    tt := TextInput {
+                        x: 11px;
+                        y: 9px;
+                        width: parent.width - 22px;
+                        text: Play.title;
+                        read-only: Play.cloud-only; // Echo's #sname.readOnly for cloud clips
+                        single-line: false;
+                        wrap: word-wrap;
+                        font-size: T.fs-m;
+                        font-weight: 600 + T.fw;
+                        color: T.text;
+                        selection-background-color: T.accent.with-alpha(0.45);
+                        selection-foreground-color: T.text;
+                        property <bool> cancel;
+                        // typing breaks the `text: Play.title` binding: put the name back for every new clip
+                        property <string> src: Play.title;
+                        changed src => {
+                            self.text = Play.title;
+                        }
+                        key-pressed(e) => {
+                            if (e.text == Key.Return) {
+                                self.clear-focus();
+                                Focus.back(); // the player's keys (Space, arrows) work again at once
+                                return accept;
+                            }
+                            if (e.text == Key.Escape) {
+                                self.cancel = true;
+                                self.text = Play.title;
+                                self.clear-focus();
+                                Focus.back();
+                                return accept;
+                            }
+                            reject
+                        }
+                        changed has-focus => {
+                            if (!self.has-focus) {
+                                if (!self.cancel && self.text != Play.title) {
+                                    Play.act("rename:" + self.text);
+                                }
+                                self.cancel = false;
+                            }
+                        }
+                    }
+                }
+                // tags: the chips, then "+ Tag" (opens the tag box; it closes again when left empty)
+                if !mini || root.mini-tall: VerticalLayout {
+                    spacing: 6px;
+                    FlexboxLayout {
+                        spacing: 6px;
+                        for t in Play.tags: TagChip {
+                            text: t;
+                            remove => { Play.remove-tag(self.text); }
+                        }
+                        if !card.tag-open: AddChip {
+                            text: Tr.t("Tag");
+                            clicked => {
+                                card.tag-open = true;
+                                tagin.open-box();
+                            }
+                        }
+                    }
+                    tagin := DinField {
+                        visible: card.tag-open;
+                        height: card.tag-open ? 36px : 0px;
+                        placeholder: Tr.t("Add a tag + Enter");
+                        accepted(t) => {
+                            Play.add-tag(t);
+                            self.text = "";
+                            Play.tag-hints = [];
+                        }
+                        edited(t) => { Play.tag-typed(t); }
+                        focus-out(t) => {
+                            if (t != "") {
+                                Play.tag-blur(t);
+                                self.text = "";
+                            }
+                            Play.tag-hints = [];
+                            card.tag-open = false;
+                        }
+                    }
+                    // existing tags that match (a click adds it; focus stays in the box)
+                    if card.tag-open && Play.tag-hints.length > 0 && tagin.text != "": Rectangle {
+                        height: hl.preferred-height;
+                        background: T.panel2;
+                        border-radius: T.r-m;
+                        border-width: 1phx;
+                        border-color: T.line;
+                        hl := VerticalLayout {
+                            padding: 4px;
+                            for h in Play.tag-hints: Rectangle {
+                                height: 26px;
+                                border-radius: T.r-s;
+                                background: hta.has-hover ? T.panel : transparent;
+                                hta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        Play.add-tag(h);
+                                        tagin.text = "";
+                                        Play.tag-hints = [];
+                                    }
+                                }
+                                Text {
+                                    x: 8px;
+                                    text: "#" + h;
+                                    font-size: T.fs-s;
+                                    color: T.accent2;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+                // note: "+ Add a note" until there is one (or you click it)
+                if (!mini || root.mini-tall) && Play.note == "" && !card.note-open: AddRow {
+                    text: Tr.t("Add a note");
+                    clicked => {
+                        card.note-open = true;
+                        notein.open-box();
+                    }
+                }
+                notein := DinField {
+                    visible: (!mini || root.mini-tall) && (Play.note != "" || card.note-open);
+                    height: !self.visible ? 0px : mini ? 64px : 110px;
+                    multi: true;
+                    text <=> Play.note;
+                    placeholder: Tr.t("Anything to remember…");
+                    edited(t) => { Play.note-edited(t); }
+                    focus-out(t) => {
+                        if (Play.note == "") {
+                            card.note-open = false;
+                        }
+                    }
+                }
+                if card.chips: Rectangle { height: 1phx; background: T.line; }
+                // the details as chips: length, size, 1080p60, codec, date (Rust: Play.info-chips)
+                if card.chips: FlexboxLayout {
+                    spacing: 5px;
+                    InfoChip { text: Play.dur-text; }
+                    for s in Play.info-chips: InfoChip { text: s; }
+                }
+                if !mini || root.mini-tall: Rectangle { height: 1phx; background: T.line; }
+                if Mons.boxes.length > 1 && root.mon-side: MonView { busy: Play.busy; buttons: !Play.trimming; }
+                if Mons.boxes.length > 1 && root.mon-side: Rectangle { height: 1phx; background: T.line; }
+                // Copy (split: the arrow = the size menu) + Share
+                acts := HorizontalLayout {
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 0px;
+                        horizontal-stretch: 1;
+                        PanelBtn {
+                            text: Tr.t("Copy");
+                            icon: Ic.copy;
+                            primary: true;
+                            part: "left";
+                            horizontal-stretch: 1;
+                            clicked => {
+                                if (self.ctrl) {
+                                    cm2.show();
+                                } else {
+                                    Play.act("copy");
+                                }
+                            }
+                        }
+                        PanelBtn {
+                            icon: Ic.down;
+                            primary: true;
+                            part: "right";
+                            width: 26px;
+                            clicked => { cm2.show(); }
+                        }
+                    }
+                    if Cm.links: PanelBtn {
+                        text: Tr.t("Share");
+                        icon: Ic.share;
+                        horizontal-stretch: 1;
+                        tip: Tr.t("Upload and copy a link that plays in Discord");
+                        clicked => {
+                            Cm.open = false;
+                            Play.act("share");
+                            if (Cm.open) {
+                                Cm.open = false;
+                                sharepop2.show();
+                            }
+                        }
+                    }
+                }
+                // the rest: Trim, Edit, Frame, Sound / Thumb, Cloud, Folder, Delete
+                tiles := GridLayout {
+                    spacing: 5px;
+                    Row {
+                        ActTile {
+                            icon: Ic.trim;
+                            text: Tr.t("Trim");
+                            tip: Tr.t("Trim (T)");
+                            active: Play.trimming;
+                            clicked => {
+                                if (Play.trimming) {
+                                    Play.trim-cancel();
+                                } else {
+                                    Play.trimming = true;
+                                    Play.trim-changed(false);
+                                }
+                            }
+                        }
+                        ActTile {
+                            icon: Ic.edit;
+                            text: Tr.t("Edit");
+                            tip: Tr.t("Open in editor (E)");
+                            clicked => { Play.act("edit"); }
+                        }
+                        ActTile {
+                            icon: Ic.frame;
+                            text: Tr.t("Frame");
+                            tip: Tr.t("Save this frame as a picture + copy it (P)");
+                            clicked => { Play.act("frame"); }
+                        }
+                        ActTile {
+                            icon: Ic.music;
+                            text: Tr.t("Sound");
+                            tip: Tr.t("Save the sound as MP3 or WAV + copy it");
+                            clicked => { mp3pop2.show(); }
+                        }
+                    }
+                    Row {
+                        ActTile {
+                            icon: Ic.image;
+                            text: Tr.t("Thumb");
+                            tip: Tr.t("Use this frame as the clip's thumbnail");
+                            clicked => { Play.act("thumb"); }
+                        }
+                        if Cm.here: ActTile {
+                            icon: Ic.cloud;
+                            text: Tr.t("Cloud");
+                            tip: Tr.t("Cloud: upload, free up space, download, delete");
+                            clicked => {
+                                Cm.open = false;
+                                Play.act("cloud");
+                                if (Cm.open) {
+                                    Cm.open = false;
+                                    cloudpop2.show();
+                                }
+                            }
+                        }
+                        ActTile {
+                            icon: Ic.folder;
+                            text: Tr.t("Folder");
+                            tip: Tr.t("Show in folder");
+                            clicked => { Play.act("folder"); }
+                        }
+                        ActTile {
+                            colspan: Cm.here ? 1 : 2;
+                            icon: Ic.del;
+                            text: Tr.t("Delete");
+                            tip: Tr.t("Delete (Del)");
+                            red: true;
+                            clicked => { Play.act("delete"); }
+                        }
+                    }
+                }
+            }
+        }
+        // the menus open to the LEFT of the card (over the video, which Rust parks while a popup is open), level
+        // with the button that opened them
+        property <length> acts-y: acts.absolute-position.y - self.absolute-position.y;
+        property <length> tiles-y: tiles.absolute-position.y - self.absolute-position.y;
+        cm2 := PopupWindow {
+            x: - self.width - 8px;
+            y: card.acts-y;
+            width: cmb2.preferred-width;
+            height: cmb2.preferred-height;
+            close-policy: close-on-click-outside;
+            cmb2 := CopyMenuBody {
+                size-text: Mons.copy-size != "" ? Mons.copy-size : Play.size-text;
+                about: Mons.copy-size != "" && Mons.copy-about;
+                CopyFitRows { }
+                picked(k) => {
+                    cm2.close();
+                    Play.act("copy:" + k);
+                    fs.focus();
+                }
+                cancel => {
+                    cm2.close();
+                    fs.focus();
+                }
+            }
+        }
+        sharepop2 := PopupWindow {
+            x: - self.width - 8px;
+            y: card.acts-y;
+            width: sharepopb2.preferred-width;
+            height: sharepopb2.preferred-height;
+            close-policy: close-on-click-outside;
+            sharepopb2 := CloudMenuBody {
+                done => { sharepop2.close(); }
+            }
+        }
+        cloudpop2 := PopupWindow {
+            x: - self.width - 8px;
+            y: card.tiles-y;
+            width: cloudpopb2.preferred-width;
+            height: cloudpopb2.preferred-height;
+            close-policy: close-on-click-outside;
+            cloudpopb2 := CloudMenuBody {
+                done => { cloudpop2.close(); }
+            }
+        }
+        mp3pop2 := PopupWindow {
+            x: - self.width - 8px;
+            y: card.tiles-y;
+            width: max(230px, mp3l2.preferred-width);
+            height: mp3l2.preferred-height;
+            close-policy: close-on-click-outside;
+            mp3pop2b := MenuIn {
+                background: T.panel;
+                border-radius: T.r-l;
+                border-width: 1phx;
+                border-color: T.line;
+                drop-shadow-blur: 40px;
+                drop-shadow-offset-y: 14px;
+                drop-shadow-color: #000000aa;
+                EdgeLight { radius: parent.border-radius; panel: T.panel; accent: T.accent; }
+                TouchArea { }
+            }
+            mp3l2 := VerticalLayout {
+                y: mp3pop2b.y; opacity: mp3pop2b.opacity;
+                padding: 6px;
+                MenuRow {
+                    icon: Ic.music; text: Tr.t("Save as MP3");
+                    clicked => {
+                        mp3pop2.close();
+                        Play.act("audio");
+                        fs.focus();
+                    }
+                }
+                MenuRow {
+                    icon: Ic.vol; text: Tr.t("Save as WAV (sound effects)");
+                    clicked => {
+                        mp3pop2.close();
+                        Play.act("wav");
+                        fs.focus();
+                    }
+                }
+            }
+        }
+    }
+}

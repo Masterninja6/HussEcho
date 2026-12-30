@@ -1,0 +1,94 @@
+// Echo's #otd: "On this day · A year ago: <clip>" [Watch] [✕] above the library grid,
+// once a day. ✕ = "Hide for today" / "Don't show "On this day" again". Rust: hdr_home.rs (charm).
+import { T, MenuIn, Ic, Icon, IconBtn, Btn, MenuRow } from "theme.slint";
+import { Tr } from "i18n.slint"; // app languages (src/i18n.rs)
+import { EdgeLight } from "edgelight.slint"; // the soft light on a menu's top edge
+
+export global Otd {
+    in-out property <bool> show;
+    in-out property <string> text;   // "A year ago: FiveM 2025-11-10 21-04-11"
+    callback act(string);            // "watch" / "today" / "never"
+}
+
+// margin 8 28 4; padding 8 8 8 14; radius 12; accent gradient + accent border
+export component OtdBar inherits VerticalLayout {
+    padding-left: 28px;
+    padding-right: 28px;
+    padding-top: 8px;
+    padding-bottom: 4px;
+    Rectangle {
+        height: 44px;
+        border-radius: T.r-l;
+        background: @linear-gradient(90deg, T.accent.with-alpha(0.13) 0%, T.accent.with-alpha(0) 70%);
+        border-width: 1phx;
+        border-color: T.accent.with-alpha(0.25);
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 8px;
+            spacing: 10px;
+            Text {
+                text: Tr.t("ON THIS DAY");
+                font-size: T.fs-xs;
+                font-weight: 700 + T.fw;
+                letter-spacing: 0.66px;
+                color: T.accent2;
+                vertical-alignment: center;
+            }
+            Text {
+                text: Tr.t(Otd.text);
+                font-size: T.fs-s;
+                color: T.muted;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            Btn {
+                y: (parent.height - self.height) / 2;
+                height: 30px;
+                text: Tr.t("Watch");
+                clicked => { Otd.act("watch"); }
+            }
+            xb := IconBtn {
+                y: (parent.height - self.height) / 2;
+                size: 28px;
+                icon: Ic.x;
+                tip: Tr.t("Hide");
+                clicked => { pop.show(); }
+            }
+        }
+        pop := PopupWindow {
+            x: parent.width - self.width;
+            y: parent.height + 6px;
+            width: 290px;
+            height: pl.preferred-height;
+            close-policy: close-on-click-outside;
+            MenuIn {
+                background: T.panel;
+                border-radius: T.r-l;
+                border-width: 1phx;
+                border-color: T.line;
+                drop-shadow-blur: 40px;
+                drop-shadow-offset-y: 14px;
+                drop-shadow-color: #000000aa;
+                EdgeLight { radius: parent.border-radius; panel: T.panel; accent: T.accent; }
+                pl := VerticalLayout {
+                    padding: 6px;
+                    MenuRow {
+                        icon: "M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17z M12 7.5V12l3.2 2"; text: Tr.t("Hide for today");
+                        clicked => {
+                            pop.close();
+                            Otd.act("today");
+                        }
+                    }
+                    MenuRow {
+                        icon: Ic.x; text: Tr.t("Don't show \"On this day\" again");
+                        clicked => {
+                            pop.close();
+                            Otd.act("never");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

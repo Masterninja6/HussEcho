@@ -1,0 +1,469 @@
+// the Screenshots page: pictures in <clips>/Screenshots (Echo's P / screenshot hotkey / player Frame).
+// Click = open it here, the arrow keys go on to the next one; hover = Show in folder / Delete. Rust: src/lib_shots.rs.
+import { T, Ic, Icon, IconBtn, Btn, TipArea } from "theme.slint";
+import { Focus } from "focus.slint";
+import { PageBar } from "siderow.slint";
+import { NavArrow } from "navarrow.slint";
+import { Tr } from "i18n.slint"; // app languages (src/i18n.rs)
+
+export struct Shot {
+    name: string,
+    when: string,     // "5 min ago · 1.2 MB"
+    img: image,
+    picked: bool,     // selected (round tick, Ctrl/Shift+click, Ctrl+A)
+}
+
+export global Shots {
+    in-out property <[Shot]> items;
+    in-out property <string> count;    // "12 screenshots · 30 MB"
+    // 9 Nov: Echo's openShot in the app (was: Windows' viewer / Paint) - Rust fills these
+    in-out property <bool> view-open;
+    in property <image> view-img;
+    in property <float> view-w;        // the picture's pixel size (aspect)
+    in property <float> view-h;
+    in property <string> view-n;       // "3 / 12"
+    in property <bool> view-prev;      // there is one before / after it
+    in property <bool> view-next;
+    callback open(int);
+    callback step(int);                // the viewer: -1 = the one before, 1 = the next, 9999 = the last
+    callback act(int, string);         // "copy" / "folder" / "delete"
+    callback open-folder();
+    // Echo's selection, search and Grid/List on this page too (lib_shots.rs)
+    in-out property <int> picked-n;
+    in-out property <string> query;    // the page's search box (filters by name)
+    callback pick(int);                // toggle one
+    callback pick-all();               // Ctrl+A: what the page shows
+    callback pick-clear();             // Clear / Esc
+    callback del-picked();             // the bar's Delete / the Delete key
+    callback search(string);
+    callback set-view(bool);           // Grid / List (the library's setting, remembered)
+}
+
+// Echo's openShot + wheelZoom: dark overlay (#000e), the picture fitted inside 24 px padding (rounded 8 px, shadow);
+// wheel = zoom toward the mouse (1.2x per notch, up to 8x), drag = move around while zoomed, click = close (only when
+// not zoomed - a drag never counts as a click), Esc = close
+export component ShotViewer inherits Rectangle {
+    visible: Shots.view-open;
+    background: #000000ee;
+    property <length> aw: root.width - 48px;
+    property <length> ah: root.height - 48px;
+    // fitted size (keeps the aspect)
+    property <float> fit: min(aw / 1px / max(1, Shots.view-w), ah / 1px / max(1, Shots.view-h), 1);
+    property <length> bw: Shots.view-w * fit * 1px;
+    property <length> bh: Shots.view-h * fit * 1px;
+    property <length> bx: (root.width - bw) / 2;
+    property <length> by: (root.height - bh) / 2;
+    property <float> s: 1;
+    property <length> ox;
+    property <length> oy;
+    property <bool> dragged;
+    property <length> dx0;
+    property <length> dy0;
+    property <length> ox0;
+    property <length> oy0;
+    // another picture starts at its fitted size
+    property <string> which: Shots.view-n;
+    changed which => { root.s = 1; root.ox = 0; root.oy = 0; }
+    changed visible => {
+        root.s = 1;
+        root.ox = 0;
+        root.oy = 0;
+        if (root.visible) {
+            fs.focus();
+        } else {
+            Focus.back(); // Esc / click closes the viewer - the Screenshots page gets the keys again
+        }
+    }
+    function clamp-pan() {
+        root.ox = min(0px, max(root.bw * (1 - root.s), root.ox));
+        root.oy = min(0px, max(root.bh * (1 - root.s), root.oy));
+    }
+    ta := TouchArea {
+        mouse-cursor: root.s > 1 ? MouseCursor.default : MouseCursor.pointer;
+        scroll-event(e) => {
+            // main.rs hands one wheel notch out as glide steps adding up to 160 px: 1.2x per 160 px
+            let px = (self.mouse-x - root.bx - root.ox) / root.s;
+            let py = (self.mouse-y - root.by - root.oy) / root.s;
+            let ns = min(8, max(1, root.s * pow(1.2, e.delta-y / 160px)));
+            root.ox = self.mouse-x - root.bx - px * ns;
+            root.oy = self.mouse-y - root.by - py * ns;
+            root.s = ns < 1.02 ? 1 : ns;
+            if (root.s == 1) {
+                root.ox = 0;
+                root.oy = 0;
+            }
+            root.clamp-pan();
+            accept
+        }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                root.dragged = false;
+                root.dx0 = self.mouse-x;
+                root.dy0 = self.mouse-y;
+                root.ox0 = root.ox;
+                root.oy0 = root.oy;
+            }
+        }
+        moved => {
+            if (self.pressed && root.s > 1) {
+                if (abs(self.mouse-x - root.dx0) + abs(self.mouse-y - root.dy0) > 4px) {
+                    root.dragged = true;
+                }
+                root.ox = root.ox0 + self.mouse-x - root.dx0;
+                root.oy = root.oy0 + self.mouse-y - root.dy0;
+                root.clamp-pan();
+            }
+        }
+        clicked => {
+            if (root.s <= 1 && !root.dragged) {
+                Shots.view-open = false;
+            }
+            root.dragged = false;
+        }
+    }
+    Rectangle {
+        x: root.bx + root.ox;
+        y: root.by + root.oy;
+        width: root.bw * root.s;
+        height: root.bh * root.s;
+        // rounded corners only at the fitted size too: a rounded clip draws the WHOLE zoomed picture into an
+        // offscreen copy (about 15000 px wide at 8x) at every zoom step, which still lagged far in; square = cheap clip (24 Nov 2026)
+        border-radius: root.s > 1 ? 0 : T.r-m;
+        clip: true;
+        drop-shadow-blur: 60px;
+        drop-shadow-offset-y: 20px;
+        // only at the fitted size: every new size re-renders + blurs a shadow texture as big as the zoomed picture
+        // (about 20000 px wide at 8x), which made each zoom step lag while panning stayed smooth (24 Nov 2026)
+        drop-shadow-color: root.s > 1 ? transparent : #000000;
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: Shots.view-img;
+            image-fit: fill;
+        }
+    }
+    if Shots.view-prev: NavArrow { x: 18px; y: (root.height - self.height) / 2; icon: Ic.prev; tip: Tr.t("Back (←)"); clicked => { Shots.step(-1); } }
+    if Shots.view-next: NavArrow { x: root.width - self.width - 18px; y: (root.height - self.height) / 2; icon: Ic.next; tip: Tr.t("Next (→)"); clicked => { Shots.step(1); } }
+    if Shots.view-prev || Shots.view-next: Rectangle {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 14px;
+        width: vn.preferred-width + 24px;
+        height: 28px;
+        border-radius: T.r-m;
+        background: #17171ccc;
+        vn := Text { text: Shots.view-n; font-family: "JetBrains Mono"; font-size: T.fs-s; color: white; }
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                Shots.view-open = false;
+                return accept;
+            }
+            if (e.text == Key.LeftArrow || e.text == Key.UpArrow) { Shots.step(-1); return accept; }
+            if (e.text == Key.RightArrow || e.text == Key.DownArrow) { Shots.step(1); return accept; }
+            if (e.text == Key.Home) { Shots.step(-9999); return accept; }
+            if (e.text == Key.End) { Shots.step(9999); return accept; }
+            reject
+        }
+    }
+}
+
+// Echo's .pick on a screenshot: round tick, shows on hover / while selecting
+component ShotTick inherits Rectangle {
+    in property <bool> on;
+    in property <bool> show;
+    callback clicked;
+    width: 26px;
+    height: 26px;
+    border-radius: self.height / 2;
+    background: on ? T.accent : #00000066;
+    border-width: 2px;
+    border-color: on ? T.accent : #ffffffcc;
+    opacity: show || on ? 1 : 0;
+    animate opacity { duration: T.fade; enabled: T.motion; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    TipArea {
+        text: Tr.t("Select (Ctrl+click)");
+        hover: ta.has-hover;
+    }
+    if root.on: Icon {
+        width: 14px;
+        height: 14px;
+        commands: Ic.check;
+        stroke: T.on-accent;
+        stroke-width: 3px;
+    }
+}
+
+component ShotCard inherits Rectangle {
+    in property <Shot> s;
+    in property <int> i;
+    in property <bool> small; // list view: the picture on the left
+    property <bool> hov: ta.has-hover;
+    property <bool> sel-click; // Ctrl / Shift held on the press
+    property <length> pic-w: small ? 176px : self.width - 2px;
+    property <length> pic-h: small ? self.height - 2px : pic-w * 9 / 16;
+    background: T.panel;
+    border-radius: T.radius;
+    border-width: 1phx;
+    border-color: s.picked ? T.accent : hov ? T.accent.with-alpha(0.4) : T.line;
+    animate border-color { duration: T.fade; enabled: T.motion && !T.rgb-live; }
+    clip: true;
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                root.sel-click = e.modifiers.control || e.modifiers.shift;
+            }
+        }
+        // Echo: Ctrl / Shift+click or a click while something is selected = select, else open the picture
+        clicked => {
+            if (root.sel-click || Shots.picked-n > 0) {
+                Shots.pick(root.i);
+            } else {
+                Shots.open(root.i);
+            }
+        }
+    // 22 Nov 2026 (hovering a screenshot flickered, the clip cards didn't): ta WRAPS the picture, tick and
+    // buttons like the clip cards' CardTouch - as a sibling, the buttons it showed took the hover from it, so they
+    // vanished, the hover came back, and so on
+    Rectangle {
+        x: 1px;
+        y: 1px;
+        width: root.pic-w;
+        height: root.pic-h;
+        background: #0a0a0c;
+        clip: true;
+        Image {
+            width: 100%;
+            height: 100%;
+            source: s.img;
+            image-fit: cover;
+        }
+        // selected: accent tint; something else selected: this one is dimmed (like the clip cards)
+        Rectangle {
+            background: s.picked ? T.accent.with-alpha(0.16) : Shots.picked-n > 0 ? (root.hov ? #0a0a0c26 : #0a0a0c73) : transparent;
+            animate background { duration: T.fade; enabled: T.motion && !T.rgb-live; }
+        }
+        ShotTick {
+            x: 9px;
+            y: 9px;
+            on: s.picked;
+            show: root.hov || Shots.picked-n > 0;
+            clicked => { Shots.pick(root.i); }
+        }
+    }
+    HorizontalLayout {
+        x: root.small ? root.pic-w + 2px : 0;
+        y: root.small ? 0 : root.pic-h + 1px;
+        width: parent.width - self.x;
+        height: parent.height - self.y;
+        padding-left: 14px;
+        padding-right: 8px;
+        spacing: 6px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: s.name;
+                font-size: T.fs-m;
+                font-weight: 600 + T.fw;
+                color: T.text;
+                overflow: elide;
+            }
+            Text {
+                text: Tr.t(s.when);
+                font-size: T.fs-s;
+                color: T.muted;
+                overflow: elide;
+            }
+        }
+        if hov: IconBtn {
+            y: (parent.height - self.height) / 2;
+            icon: Ic.copy;
+            tip: Tr.t("Copy to clipboard");
+            clicked => { Shots.act(root.i, "copy"); }
+        }
+        if hov: IconBtn {
+            y: (parent.height - self.height) / 2;
+            icon: Ic.folder;
+            tip: Tr.t("Show in folder");
+            clicked => { Shots.act(root.i, "folder"); }
+        }
+        if hov: IconBtn {
+            y: (parent.height - self.height) / 2;
+            icon: Ic.del;
+            danger: true;
+            tip: Tr.t("Delete");
+            clicked => { Shots.act(root.i, "delete"); }
+        }
+    }
+    }
+}
+
+export component ShotsPage inherits Rectangle {
+    in property <bool> list; // the library's Grid / List setting (Echo's libView applies here too)
+    property <length> gap: list ? 10px : 22px;
+    property <int> cols: list ? 1 : root.width > 1240px ? 4 : root.width > 860px ? 3 : root.width > 500px ? 2 : 1;
+    property <length> cw: (root.width - 56px - 8px - (cols - 1) * gap) / cols;
+    property <length> ch: list ? 101px : cw * 9 / 16 + 2px + 58px;
+    VerticalLayout {
+        padding-left: 28px;
+        padding-right: 28px;
+        padding-top: 4px;
+        spacing: 12px;
+        HorizontalLayout {
+            height: 36px;
+            spacing: 12px;
+            Text {
+                text: Tr.t(Shots.count);
+                font-size: T.fs-m;
+                color: T.muted;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            // Echo's toolbar search (by name) on this page
+            Rectangle {
+                width: 260px;
+                border-radius: T.r-m;
+                background: T.panel.with-alpha(0.4); // the page shows through a bit
+                border-width: 1phx;
+                border-color: qi.has-focus ? T.accent : T.line;
+                TouchArea {
+                    mouse-cursor: MouseCursor.text;
+                    clicked => { qi.focus(); }
+                }
+                Icon {
+                    x: 11px;
+                    y: 10px;
+                    width: 16px;
+                    height: 16px;
+                    commands: Ic.search;
+                    stroke: T.dim;
+                }
+                if qi.text == "": Text {
+                    x: 34px;
+                    height: parent.height;
+                    text: Tr.t("Search clips…");
+                    font-size: T.fs-m;
+                    color: T.dim;
+                    vertical-alignment: center;
+                }
+                qi := TextInput {
+                    x: 34px;
+                    width: parent.width - 46px;
+                    height: parent.height;
+                    text <=> Shots.query;
+                    vertical-alignment: center;
+                    single-line: true;
+                    font-size: T.fs-m;
+                    color: T.text;
+                    selection-background-color: T.accent.with-alpha(0.45);
+                    selection-foreground-color: T.text;
+                    edited => { Shots.search(self.text); }
+                    key-pressed(e) => {
+                        if (e.text == Key.Escape) {
+                            // like the library's search: Esc also clears a selection
+                            if (Shots.picked-n > 0) {
+                                Shots.pick-clear();
+                            }
+                            self.text = "";
+                            Shots.search("");
+                            self.clear-focus();
+                            Focus.back(); // clear-focus alone left no one with the keys
+                            return accept;
+                        }
+                        reject
+                    }
+                }
+            }
+            IconBtn {
+                y: 1px;
+                icon: root.list ? Ic.grid : Ic.list;
+                tip: Tr.t("Grid / list view");
+                icon-color: T.text;
+                idle-bg: T.panel;
+                clicked => { Shots.set-view(!root.list); }
+            }
+            Btn {
+                text: Tr.t("Open folder");
+                icon: Ic.folder;
+                clicked => { Shots.open-folder(); }
+            }
+        }
+        if Shots.items.length == 0: Text {
+            vertical-stretch: 1;
+            text: Tr.t("No screenshots yet - press your screenshot hotkey in a game, or P in the player.");
+            font-size: T.fs-m;
+            color: T.muted;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        if Shots.items.length > 0: Rectangle {
+            vertical-stretch: 1;
+            sf := Flickable {
+                width: parent.width;
+                height: parent.height;
+                // + room under the last row for the selection bar
+                content-height: (ceil(Shots.items.length / root.cols)) * (root.ch + root.gap) + 90px;
+                for s[i] in Shots.items: ShotCard {
+                    x: mod(i, root.cols) * (root.cw + root.gap);
+                    y: floor(i / root.cols) * (root.ch + root.gap);
+                    width: root.cw;
+                    height: root.ch;
+                    s: s;
+                    i: i;
+                    small: root.list;
+                }
+            }
+            // in the page's own margin, next to the pictures
+            PageBar { x: parent.width + 7px; page: parent.height; all: sf.content-height; pos: -sf.content-y; go(p) => { sf.content-y = -p; } }
+        }
+    }
+    // Echo's .pickbar.shots: "N screenshots selected" [Delete] [Clear] (Combine / Move / AV1 / Favourite hidden)
+    if Shots.picked-n > 0: Rectangle {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 22px;
+        width: sbl.preferred-width;
+        height: 54px;
+        background: T.panel2;
+        border-radius: T.r-l;
+        border-width: 1phx;
+        border-color: T.accent;
+        drop-shadow-blur: 40px;
+        drop-shadow-offset-y: 12px;
+        drop-shadow-color: #000000cc;
+        TouchArea { }
+        sbl := HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 10px;
+            padding-top: 8px;
+            padding-bottom: 8px;
+            spacing: 8px;
+            Text {
+                text: Tr.t(Shots.picked-n + " screenshot" + (Shots.picked-n == 1 ? "" : "s") + " selected");
+                font-size: T.fs-m;
+                font-weight: 700 + T.fw;
+                color: T.text;
+                vertical-alignment: center;
+            }
+            Rectangle { width: 16px; }
+            Btn {
+                text: Tr.t("Delete");
+                icon: Ic.del;
+                danger: true;
+                clicked => { Shots.del-picked(); }
+            }
+            Btn {
+                text: Tr.t("Clear");
+                tip: Tr.t("Clear the selection (Esc)");
+                tip-above: true;
+                clicked => { Shots.pick-clear(); }
+            }
+        }
+    }
+}

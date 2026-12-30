@@ -1,0 +1,252 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>link.echoclip.Echo</id>
+  <name>EchoClip</name>
+  <summary>Save game highlights with one key</summary>
+  <developer id="link.echoclip">
+    <name>Resister0</name>
+  </developer>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+
+  <description>
+    <p>
+      Echo keeps the last minutes of your game in a replay buffer. Press a key and the moment is saved as a clip -
+      lightweight instant replay that records on your GPU, so it barely touches your frame rate.
+    </p>
+    <p>Features:</p>
+    <ul>
+      <li>Instant replay: save the last 15 seconds to 20 minutes with a hotkey</li>
+      <li>GPU recording (AMD, Intel and NVIDIA) with game audio, microphone and separate tracks for Discord, browser and music</li>
+      <li>A clip library sorted by game, with favourites, tags, search and folders</li>
+      <li>Trim, combine and edit clips, add text and automatic captions</li>
+      <li>Share a link that plays right in Discord, or copy the clip and paste it anywhere</li>
+      <li>Optional cloud backup (Echo Cloud, Google Drive and more)</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">link.echoclip.Echo.desktop</launchable>
+  <url type="homepage">https://echoclip.link</url>
+  <url type="vcs-browser">https://github.com/Resister0/echoclip</url>
+  <url type="bugtracker">https://github.com/Resister0/echoclip/issues</url>
+
+  <categories>
+    <category>AudioVideo</category>
+    <category>Video</category>
+    <category>Game</category>
+  </categories>
+
+  <keywords>
+    <keyword>clip</keyword>
+    <keyword>clipping</keyword>
+    <keyword>clips</keyword>
+    <keyword>replay</keyword>
+    <keyword>instant replay</keyword>
+    <keyword>replay buffer</keyword>
+    <keyword>highlights</keyword>
+    <keyword>game recording</keyword>
+    <keyword>game recorder</keyword>
+    <keyword>screen recorder</keyword>
+    <keyword>record gameplay</keyword>
+    <keyword>gameplay</keyword>
+    <keyword>capture</keyword>
+    <keyword>share clips</keyword>
+    <keyword>steam deck</keyword>
+  </keywords>
+
+  <provides>
+    <binary>echo-clips</binary>
+  </provides>
+
+  <requires>
+    <display_length compare="ge">768</display_length>
+  </requires>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+
+  <branding>
+    <color type="primary" scheme_preference="light">#b9a6ff</color>
+    <color type="primary" scheme_preference="dark">#3b2a7a</color>
+  </branding>
+
+  <!-- PNGs in cloud/site/screenshots/ (served by echoclip.link after "wrangler deploy"). Shown in Discover / GNOME Software
+       for the Flatpak. Taken from Echo 2.0.5 with demo clips (11 Nov 2026). An editor.png can be added the same way -->
+  <screenshots>
+    <screenshot type="default">
+      <caption>Your clips, sorted by game</caption>
+      <image>https://echoclip.link/screenshots/library.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Home: your newest clips, one at a time, ready to copy for Discord</caption>
+      <image>https://echoclip.link/screenshots/home.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>The player with a timeline to trim, copy and share</caption>
+      <image>https://echoclip.link/screenshots/player.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Settings: recording quality</caption>
+      <image>https://echoclip.link/screenshots/settings.png</image>
+    </screenshot>
+  </screenshots>
+
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-info">mild</content_attribute>
+  </content_rating>
+
+  <!-- ci/build.yml adds a <release> for every publish to the public repo's copy of this file (newest first) -->
+  <releases>
+    <release version="2.0.68" date="2026-12-28">
+      <description>
+        <p>Echo is in Arabic now, under Settings &gt; Appearance &gt; Language. Upload several clips at once: select them in the Library and click Upload. Updates show how far the download is and go on where they stopped if your internet drops, and the ones after this load faster right after a release. Every trim starts exactly where you set it, so the Exact box is gone. Windows with an NVIDIA card: Echo shouldn't crash any more when recording stops or starts. Linux: the new logo stays in the taskbar, and the Flatpak finds Counter-Strike 2 and Dota 2 from Steam.</p>
+      </description>
+    </release>
+    <release version="2.0.67" date="2026-12-27">
+      <description>
+        <p>Echo has a new logo, a sleeping fox. New Editor page: go on with an edit, or click clips in the order you want and edit them as one video. Settings are sorted into clearer pages and open with the gear at the bottom left. Import finds clips from the NVIDIA App, AMD, Xbox Game Bar and OBS, and Medal clips keep their titles, favourites and separate sounds. You can still save a clip up to two minutes after a game closes or crashes. Replace works right after a rename, and exporting long edits needs far less memory. Linux: clips play on Ubuntu 26.04.</p>
+      </description>
+    </release>
+    <release version="2.0.66" date="2026-12-26">
+      <description>
+        <p>Linux: clips are smooth again and the sound starts with the picture. Windows: trimming and exporting a clip works before you start the first game. Trim has an audio mixer: make the game, voice chat, music or your mic louder, quieter or silent. The editor can put your edited video in the original's place (Export &gt; Replace the original). Discord shows the icon of the game you're clipping. Cloud limit in Settings &gt; Cloud: over the size you pick, the oldest clips are deleted from the cloud, favourites and shared clips stay. It's off until you turn it on. If Echo crashes, it starts again by itself.</p>
+      </description>
+    </release>
+    <release version="2.0.65" date="2026-12-25">
+      <description>
+        <p>More than forty fixes, and less work for your PC while you play. Echo's own "Clip saved" sound no longer ends up in your clips. Trimming a clip is quick again, also on slow PCs. The replay buffer is kept when a headset runs empty, a microphone is unplugged or your drive stands still for a moment. Copies, trims and exports leave the processor to your game, the microphone's noise filter takes about half as much, and Community clips lag less on older processors and graphics cards. Discord shows "Playing Echo" again after Discord restarts. After a graphics driver update, Echo goes back to recording with the graphics card by itself. Windows: Echo no longer writes its "Start with your PC" entry again each time a setting changes, and "Only the game window" no longer shows your desktop while a game starts. Linux: a microphone or headset that connects after Echo started is recorded as soon as it's there, the sound in clips no longer comes a moment late, and a clip keeps its picture when the PC sets its clock while Echo records.</p>
+      </description>
+    </release>
+    <release version="2.0.64" date="2026-12-25">
+      <description>
+        <p>More than forty fixes, and less work for your PC while you play. Echo's own "Clip saved" sound no longer ends up in your clips. Trimming a clip is quick again, also on slow PCs. The replay buffer is kept when a headset runs empty, a microphone is unplugged or your drive stands still for a moment. Copies, trims and exports leave the processor to your game, the microphone's noise filter takes about half as much, and Community clips lag less on older processors and graphics cards. Discord shows "Playing Echo" again after Discord restarts. After a graphics driver update, Echo goes back to recording with the graphics card by itself. Windows: Echo no longer writes its "Start with your PC" entry again each time a setting changes, and "Only the game window" no longer shows your desktop while a game starts. Linux: a microphone or headset that connects after Echo started is recorded as soon as it's there.</p>
+      </description>
+    </release>
+    <release version="2.0.63" date="2026-12-24">
+      <description>
+        <p>An update now looks like a restart, the setup turns on auto-clips for your games, Storage has a new look, and about 90 fixes.</p>
+      </description>
+    </release>
+    <release version="2.0.62" date="2026-12-23">
+      <description>
+        <p>Everything from 2.0.61, which came out earlier today, plus more than forty bug fixes. New: Community inside Echo if you want it (off until you turn it on; Echo asks once) with clips, comments and profiles, auto-clips in Valorant on Windows, a replay buffer in memory instead of on your drive, "Webcam on top" for 9:16 clips and quick montage in the editor, saving a clip by voice with "Echo clip it" (off until you turn it on), more Echo Cloud space for you and a friend you invite, and Echo in Romanian. Safer recording: a long recording no longer loses everything after one bad piece, a clip saved right after a changed recording setting plays all the way through, changing a setting no longer ends a running Record, Echo starts again by itself when the encoder hangs or the screen was off, and the clip key says why when recording couldn't start. In the editor very long edits export on Windows and sounds and captions stay in place when you slow a piece down. On Linux the AppImage plays clips without mpv installed.</p>
+      </description>
+    </release>
+    <release version="2.0.61" date="2026-12-23">
+      <description>
+        <p>Safer recording: a long recording no longer loses everything after one bad piece, clips on Windows no longer fail with "ffmpeg failed to join the clip" when recording started in a busy scene, Echo starts again by itself when the encoder hangs, the capture gives no picture or the screen was off, and Record starts faster. New: Community inside Echo if you want it (off until you turn it on; Echo asks once) with clips, comments and profiles, auto-clips in Valorant on Windows, a replay buffer in memory instead of on your drive, "Webcam on top" for 9:16 clips and quick montage in the editor, saving a clip by voice with "Echo clip it" (off until you turn it on), links in Discord that look the way you pick, more Echo Cloud space for you and a friend you invite, and Echo in Romanian. On Linux the AppImage plays clips without mpv installed.</p>
+      </description>
+    </release>
+    <release version="2.0.60" date="2026-12-21">
+      <description>
+        <p>Keys on clips: turn it on and your clips show the keys and mouse clicks you pressed. Auto-clips mark where you died in Counter-Strike 2 and Dota 2 and now cover Rob Run, a mic menu in the top bar sets push-to-talk and mic volume, and the trim bar's kept part can be dragged. Echo Premium can be bought right in Settings, with card or crypto. Fixes: Valorant in stretched fullscreen records smoothly, Echo records on PCs whose AMD encoder won't open, the editor's play head drags smoothly, your own NAS and S3 server work more reliably, and the Flatpak records and takes hotkeys on X11 desktops like XFCE. A clip also no longer fails to save when one piece of the replay buffer is broken.</p>
+      </description>
+    </release>
+    <release version="2.0.59" date="2026-12-21">
+      <description>
+        <p>Keys on clips: turn it on and your clips show the keys and mouse clicks you pressed. Auto-clips mark where you died in Counter-Strike 2 and Dota 2 and now cover Rob Run, a mic menu in the top bar sets push-to-talk and mic volume, and the trim bar's kept part can be dragged. Echo Premium can be bought right in Settings, with card or crypto. Fixes: Valorant in stretched fullscreen records smoothly, Echo records on PCs whose AMD encoder won't open, the editor's play head drags smoothly, your own NAS and S3 server work more reliably, and the Flatpak records and takes hotkeys on X11 desktops like XFCE.</p>
+      </description>
+    </release>
+    <release version="2.0.58" date="2026-12-16">
+      <description>
+        <p>Updates are much more reliable: updating from inside Echo no longer stops with "Failed to kill Echo", an update that fails opens Echo again instead of leaving it closed, and a version that crashes at start now gets the fix by itself. On Linux, updates no longer close Echo for good on some desktops, and a new version is tested before it replaces the working one. The Flatpak Echo now records on X11 desktops like XFCE.</p>
+      </description>
+    </release>
+    <release version="2.0.57" date="2026-12-16">
+      <description>
+        <p>Edit together: select clips in your library and open them in the video editor on one timeline. The editor's Media button now shows your clips with their pictures and a search, so adding another clip to a video is one click. Plus the fixes from a big bug hunt: hotkeys save the key you pressed on Danish, German, French and other keyboards, settings survive a crash while saving, a clip saved while the recorder restarts is no longer lost, Cancel stops only its own upload, and on Linux hotkeys keep working after a keyboard is plugged in again. Clips name their sound tracks for DaVinci Resolve and VLC, and share links say what a clip was recorded in (all in the changelog).</p>
+      </description>
+    </release>
+    <release version="2.0.56" date="2026-12-14">
+      <description>
+        <p>Linux with an AMD graphics card: in dark scenes, like an open menu, the middle of the picture no longer turns to mush for a blink every 2 seconds. The video editor's side panel now lists what you can add to a clip (text, captions, zoom, blur, stickers, freeze frame) and has new sliders. New on Windows: your Discord status names the FiveM server you're on. It also shows the mode you play in Counter-Strike 2, when that game's auto-clips are on. One switch turns both off: Settings &gt; App &gt; Show server and game mode.</p>
+      </description>
+    </release>
+    <release version="2.0.55" date="2026-12-14">
+      <description>
+        <p>Windows: clips and recordings made in AV1 save again (they couldn't in 2.0.53 and 2.0.54), and long recordings that failed because of it are saved by themselves when Echo starts. New: Settings &gt; Audio &gt; Add an app puts any app on the music, voice chat or browser sound track. Clips play evenly from start to end, without a small uneven step every 2 seconds. Linux: the Flatpak no longer stays on "Starting…" on Mint, Cinnamon, MATE and Xfce, and tells you to use the AppImage there.</p>
+      </description>
+    </release>
+    <release version="2.0.54" date="2026-12-13">
+      <description>
+        <p>Linux: Echo notices when the screen recorder stops (a graphics driver crash, for example) and starts it again, and on systems whose graphics driver can't record H.264, like Fedora, it records with your processor and tells you which driver to install. Windows: after a game kept the graphics card very busy, Echo no longer fills clips with repeated pictures, so clips are smaller and save faster.</p>
+      </description>
+    </release>
+    <release version="2.0.53" date="2026-12-13">
+      <description>
+        <p>Windows: every frame in a clip now plays at the moment it was on screen, so clips should stay smooth when a game keeps the graphics card busy; the sound stays in time and long clips are the right length. Linux: Echo records your main monitor, and you can pick another one in Settings &gt; Quality. Numpad keys work as clip keys.</p>
+      </description>
+    </release>
+    <release version="2.0.52" date="2026-12-11">
+      <description>
+        <p>One key for two jobs: give a clip key the same key or mouse button as Screenshot or Record in Settings &gt; Hotkeys, and one press saves a clip and takes a screenshot, or saves a clip and starts recording.</p>
+      </description>
+    </release>
+    <release version="2.0.51" date="2026-12-11">
+      <description>
+        <p>Mouse buttons as hotkeys: save a clip, record or push-to-talk with the middle or a side mouse button (Settings &gt; Hotkeys); Echo in Czech; the first-start setup asks whether Echo should start with your PC (off unless you turn it on); Settings &gt; App Settings &gt; Open maximized can be switched off to open Echo as a normal window; Windows 10: the game-window option says why the yellow border stays.</p>
+      </description>
+    </release>
+    <release version="2.0.50" date="2026-12-10">
+      <description>
+        <p>Sound devices: record game and desktop sound from any output device, and voice chat from its own device instead of by app - for Elgato Wave Link, SteelSeries Sonar and VoiceMeeter (Settings &gt; Audio); the first-start setup offers to record whole games from start to end; Windows: ffmpeg, rclone and the video player in the installer are code-signed too; About links to the rules for shared clips.</p>
+      </description>
+    </release>
+    <release version="2.0.49" date="2026-12-09">
+      <description>
+        <p>Caps Lock works as a hotkey and push-to-talk key; "+ Add clip key" adds a save key with a free key and waits for yours; a popup tells you when a share link is copied while Echo is in the background; Storage and dialogs leave the top bar usable; Linux: AV1 recording works with gpu-screen-recorder and GNOME hotkeys work without the input group; Linux with NVIDIA: clips no longer show stripes in Echo's player; Windows: microphones that recorded only silence are fixed; Send log leaves your user name out.</p>
+      </description>
+    </release>
+    <release version="2.0.48" date="2026-12-08">
+      <description>
+        <p>Add a game: pick a game Echo doesn't notice by itself (like one you play in a window) and Echo records it from then on; Pause recording from the Record menu or the tray; a recording cut off by a crash or a power cut is saved the next time Echo starts; long recordings save much faster; up to three push-to-talk keys; edits you export keep their separate sound tracks; Windows: no yellow border around what's recorded, and 4K 60 fps keeps up better; Linux Flatpak: Delete works on KDE.</p>
+      </description>
+    </release>
+    <release version="2.0.47" date="2026-12-06">
+      <description>
+        <p>Clips save again on Linux with older ffmpeg (Ubuntu 24.04); in the editor: more layer lanes (right-click the timeline, drag a piece of the video into any lane), Ctrl+C / Ctrl+V copies pieces of the video, and texts, boxes and the 9:16 frame snap to the middle and edges with Centre buttons.</p>
+      </description>
+    </release>
+    <release version="2.0.46" date="2026-12-06">
+      <description>
+        <p>Fixed: clips recorded in AV1 couldn't be saved on Windows ("ffmpeg failed to join the clip"). AV1 clips save again.</p>
+      </description>
+    </release>
+    <release version="2.0.45" date="2026-12-06">
+      <description>
+        <p>New: Run as administrator (Settings &gt; App) for games that run as admin, and Recording GPU (Settings &gt; Quality) on PCs with two graphics cards. Fixed: the Auto-clips switches didn't stay on, and choppy clips with "GPU busy" when a game keeps the graphics card full.</p>
+      </description>
+    </release>
+    <release version="2.0.44" date="2026-12-06">
+      <description>
+        <p>New: Run as administrator (Settings &gt; App) for games that run as admin, and Recording GPU (Settings &gt; Quality) on PCs with two graphics cards. Fixed: the Auto-clips switches didn't stay on, and choppy clips with "GPU busy" when a game keeps the graphics card full.</p>
+      </description>
+    </release>
+    <release version="2.0.43" date="2026-12-06">
+      <description>
+        <p>New: Run as administrator (Settings &gt; App), so your keys work in games that run as admin. Fixed: the Auto-clips switches didn't stay on, and choppy clips with "GPU busy" when a game keeps the graphics card full.</p>
+      </description>
+    </release>
+    <release version="2.0.42" date="2026-12-05">
+      <description>
+        <p>Fixed: Echo recorded nothing on some AMD graphics cards, and playing a clip in fullscreen could show only a black screen.</p>
+      </description>
+    </release>
+    <release version="2.0.41" date="2026-12-05">
+      <description>
+        <p>Fixed: playing a clip in fullscreen could show only a black screen on some AMD graphics cards.</p>
+      </description>
+    </release>
+    <release version="2.0.40" date="2026-12-05">
+      <description>
+        <p>Smoother clips on Windows: no more hitches every second or so on AMD and NVIDIA cards, and on 60 Hz monitors every frame the game draws is caught. New: Record whole games (Record starts when a game opens and saves when it closes, and your clip keys keep working during it), and a When you shout auto-clip.</p>
+      </description>
+    </release>
+    <release version="2.0.39" date="2026-12-04">
+      <description>
+        <p>Fixes: saving a clip no longer throws games in exclusive fullscreen back to the desktop, Echo's window no longer comes back from the taskbar with Windows' own title bar and dead clicks, and Echo now warns you when your drive is too full to keep recording (before, clips just quietly stopped saving). Linux: ultrawide screens record at the height you picked.</p>
+      </description>
+    </release>
+  </releases>
+</component>

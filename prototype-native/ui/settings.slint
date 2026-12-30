@@ -1,0 +1,2135 @@
+// Settings page, styled from Echo's ui/index.html (#page-settings: .snav, .sbody, .sec, .box, .row, .switch, .seg,
+// .qhero, .preset, .hk, .themegrid). Rust (settings.rs) builds the rows; this file only draws them.
+import { SideBar, SideFade } from "siderow.slint";
+import { T, MenuIn, Closing, FindKeys, Ic, Icon, TipArea, Btn, IconBtn, MenuRow, ProgLine, SSwitch } from "theme.slint";
+import { Focus } from "focus.slint"; import { RoundTrack } from "edpanel.slint";
+import { ProfilePanel, ProfileBar } from "lib_profile.slint";
+import { Pg } from "page_parts.slint";
+import { PageView } from "page_view.slint";
+import { Login, Cm } from "cloud.slint"; // the inline cloud login row
+import { FxLayer } from "lib_fx.slint"; // 11 Nov 2026: the background effect behind the page content
+import { Tr } from "i18n.slint"; // app languages (src/i18n.rs)
+import { EdgeLight } from "edgelight.slint"; // the soft light on a menu's top edge
+import { CardBox } from "cardlook.slint"; import { Inv, InviteBadges, InviteHide, InviteLink } from "invite.slint"; // the share link's card, the invite badges and link
+import { SegBox, SegPart } from "segs.slint"; // choice rows as one box cut into flat parts
+
+export struct SOpt {
+    value: string,
+    label: string,
+    sub: string,    // hint / description / size
+}
+
+export struct SRow {
+    kind: string,   // switch, slider, slider-dimsw, select, seg, button, buttons, hotkey, sound, presets, themes, colors, usage, game, path, numbers, info
+    key: string,
+    key2: string,   // second control: switch next to a slider / select, or the seconds select of a hotkey
+    label: string,
+    sub: string,
+    on: bool,
+    on2: bool,
+    value: string,
+    num: float,
+    min: float,
+    max: float,
+    step: float,
+    vtext: string,
+    opts: [SOpt],
+    keys: [string],
+    btn: string,
+    act: string,
+    btn2: string,
+    act2: string,
+    dep: bool,      // does nothing in the current setup: dimmed, not clickable (why = tooltip)
+    why: string,
+    listen: bool,   // hotkey button waiting for keys
+    col: bool,
+    icon: image,    // a game's icon (Settings > Games)
+    tint: color,
+    opts2: [SOpt],  // a second list next to the first, saved under key2
+    value2: string,
+    vtext2: string,
+}
+
+export struct SBox {
+    title: string,
+    btn: string,
+    act: string,
+    rows: [SRow],
+}
+
+export struct SNav {
+    id: string,
+    label: string,
+    icon: string,
+    head: string,
+    rows: int, // a group's first row: how many rows the group has
+}
+
+export struct ThemeCard {
+    id: string,
+    name: string,
+    on: bool,
+    bg: color,
+    rail: color,
+    panel: color,
+    accent: color,
+    text: color,
+}
+
+export global S {
+    in property <[SNav]> nav;
+    in property <string> sec: "hotkeys";
+    in property <string> title;
+    in property <string> intro;
+    in property <[SBox]> boxes;
+    in property <string> note;
+    in property <bool> hero;
+    in property <string> qbig;
+    in property <string> qsub;
+    in property <string> qmin;
+    in property <string> qclip;
+    in property <string> qcliplbl;
+    in property <[ThemeCard]> themes;
+    in property <bool> listening;
+    in-out property <string> query;
+    callback pick(string);
+    callback search(string);
+    callback set(string, string);
+    callback act(string);
+    callback once(string) -> bool; // true the first time ever on this PC (lib_fx.rs)
+    callback listen(string);
+    callback key(string, bool, bool, bool, bool);
+    callback cancel-listen();
+}
+
+// Echo's colour picker for custom themes (saturation/value square, hue bar, R G B) + RGB mode: double-click
+// the round preview = the colour cycles through the rainbow (asked: "like Vape v4"). Rust: src/lib_color.rs.
+export global Cp {
+    in-out property <bool> open;
+    in property <string> key;        // theme_accent / theme_bg / theme_hi
+    in property <float> h;           // 0..360
+    in property <float> s;           // 0..1
+    in property <float> v;           // 0..1
+    in property <color> cur;
+    in property <color> hue-color;
+    in property <int> r;
+    in property <int> g;
+    in property <int> b;
+    in property <bool> rgb;          // this colour cycles
+    in property <length> px;         // where the swatch was (the picker opens under it)
+    in property <length> py;
+    callback changed(float, float, float, bool);   // h, s, v, final (mouse up)
+    callback set-rgb(int, int, int);
+    callback toggle-rgb();
+    callback open-at(string, length, length);
+}
+
+// .switch: 42 x 24
+// a switch with the buttons' squarer corners; off = a faint track + a gray knob, on = the accent (theme colours only)
+
+// input[type=range]: the slanted ticks of the progress line, filled with the accent up to the value, and a ring knob
+// leaning like the ticks (a soft halo under the mouse); saves when let go (dragging keeps its own value)
+export component SSlider inherits Rectangle {
+    in property <float> value;
+    in property <float> lo;
+    in property <float> hi: 1;
+    in property <float> step: 0.05;
+    in property <bool> ring;           // not a volume: the editor's line and round knob
+    in property <length> track: 200px; // grows up to 420 px on a wide page
+    out property <float> v: value;
+    callback commit(float);
+    changed value => { self.v = self.value; }
+    width: root.track;
+    height: 24px;
+    // the knob follows the mouse smoothly; the value still goes in steps, and the knob glides onto its step when let go
+    property <bool> drag;
+    property <bool> settle;
+    property <float> raw;
+    property <float> frac: root.drag ? root.raw : root.hi > root.lo ? clamp((root.v - root.lo) / (root.hi - root.lo), 0, 1) : 0;
+    animate frac { duration: root.settle ? 120ms : 0ms; easing: ease-out; enabled: T.motion; }
+    Timer {
+        running: root.settle;
+        interval: 200ms;
+        triggered => { root.settle = false; }
+    }
+    property <length> kx: 8px + (root.width - 16px) * root.frac;
+    if root.ring: RoundTrack { y: 1px; frac: root.frac; lit: ta.has-hover || ta.pressed; }
+    if !root.ring: ProgLine {
+        x: 0;
+        y: 8px;
+        width: root.width;
+        pct: root.frac * 100;
+        knob: root.kx;
+    }
+    // the knob: a parallelogram ring, 17 x 22 (its slant = the ticks')
+    if !root.ring && (ta.has-hover || ta.pressed): Path {
+        x: root.kx - 8.5px;
+        y: 1px;
+        width: 17px;
+        height: 22px;
+        viewbox-width: 17;
+        viewbox-height: 22;
+        commands: "M6.9 1.25 L15.4 1.25 L9.75 19.75 L1.25 19.75 Z";
+        stroke: T.accent.with-alpha(0.22);
+        stroke-width: 9px;
+        stroke-line-join: round;
+        fill: transparent;
+    }
+    if !root.ring: Path {
+        x: root.kx - 8.5px;
+        y: 1px;
+        width: 17px;
+        height: 22px;
+        viewbox-width: 17;
+        viewbox-height: 22;
+        commands: "M6.9 1.25 L15.4 1.25 L9.75 19.75 L1.25 19.75 Z";
+        fill: T.panel;
+        stroke: T.accent;
+        stroke-width: 2.5px;
+        stroke-line-join: round;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        function at(px: length) {
+            root.raw = clamp((px - 8px) / max(1px, root.width - 16px), 0, 1);
+            root.v = clamp(round(((px - 8px) / max(1px, root.width - 16px) * (root.hi - root.lo) + root.lo) / root.step) * root.step, root.lo, root.hi);
+        }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                self.at(self.mouse-x);
+                root.settle = false;
+                root.drag = true;
+            } else if (e.kind == PointerEventKind.up) {
+                root.settle = true;
+                root.drag = false;
+                root.commit(root.v);
+            } else if (e.kind == PointerEventKind.cancel) {
+                root.drag = false;
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                self.at(self.mouse-x);
+            }
+        }
+    }
+}
+
+// <select>: button with the picked option + a menu
+// Settings dropdowns: ONE shared list drawn by SDropLayer (app.slint, above the page and the setup wizard). It was a
+// PopupWindow per select: Slint closed it on the PRESS of a click on an option (counted as outside) and the click
+// landed on whatever was under it (the Settings pickers; same bug as the library filter). Every select does
+// S.set(key, value) when an option is picked.
+export global SDrop {
+    in-out property <bool> open;
+    in-out property <length> bx;    // the select button, window coordinates
+    in-out property <length> by;
+    in-out property <length> bw;
+    in-out property <length> bh;
+    in-out property <[SOpt]> opts;
+    in-out property <string> value;
+    in-out property <string> key;
+}
+
+component SSelect inherits Rectangle {
+    in property <[SOpt]> opts;
+    in property <string> value;
+    in property <string> label;     // the picked option's text (Rust fills it in)
+    in property <bool> compact;     // as wide as its text (Echo's hotkey length select: "3m ▾")
+    in property <string> key;       // S.set(key, picked value)
+    height: 36px;
+    width: compact ? lt.preferred-width + 36px : min(340px, max(140px, lt.preferred-width + 44px));
+    border-radius: T.r-m;
+    border-width: 1phx;
+    border-color: ta.has-hover || (SDrop.open && SDrop.key == root.key) ? T.hover : T.line;
+    background: T.panel;
+    lt := Text {
+        x: root.compact ? 10px : 12px;
+        width: parent.width - (root.compact ? 34px : 40px);
+        text: root.label;
+        font-size: T.fs-m;
+        color: T.text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Icon {
+        x: parent.width - (root.compact ? 22px : 26px);
+        width: 14px;
+        height: 14px;
+        commands: Ic.down;
+        stroke: T.muted;
+        stroke-width: 2.2px;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            SDrop.opts = root.opts;
+            SDrop.value = root.value;
+            SDrop.key = root.key;
+            SDrop.bx = root.absolute-position.x;
+            SDrop.by = root.absolute-position.y;
+            SDrop.bw = root.width;
+            SDrop.bh = root.height;
+            SDrop.open = true;
+        }
+    }
+}
+
+// the open dropdown list: below the select (above it when there's no room), a click outside closes it and is
+// swallowed, Esc closes it
+export component SDropLayer inherits Rectangle {
+    // the list's FocusScope is destroyed when it closes - hand the keys back (Settings; the setup wizard keeps none)
+    property <bool> is-open: SDrop.open;
+    Closing { open: root.is-open; }
+    changed is-open => {
+        if (!self.is-open) {
+            Focus.back();
+        }
+    }
+    if SDrop.open: Rectangle {
+        TouchArea {
+            clicked => { SDrop.open = false; }
+        }
+        FocusScope {
+            init => { self.focus(); }
+            key-pressed(e) => {
+                if (e.text == Key.Escape) {
+                    SDrop.open = false;
+                    return accept;
+                }
+                reject
+            }
+        }
+        list := MenuIn {
+            up: !self.down;
+            property <length> below: SDrop.by + SDrop.bh + 4px;
+            // Echo's <select> list scrolls - below if it fits, else the side with more room, capped
+            property <length> room-below: root.height - 8px - below;
+            property <length> room-above: SDrop.by - 12px;
+            property <bool> down: sel.preferred-height <= room-below || room-below >= room-above;
+            // as wide as the longest option (up to 460 px), never narrower than the select
+            width: max(SDrop.bw, 200px, min(sel.preferred-width, 460px));
+            height: max(48px, min(sel.preferred-height, down ? room-below : room-above));
+            x: max(8px, min(SDrop.bx, root.width - self.width - 8px));
+            y: self.dy + (down ? below : max(8px, SDrop.by - self.height - 4px));
+            background: T.panel;
+            border-radius: T.r-l;
+            border-width: 1phx;
+            border-color: T.line;
+            drop-shadow-blur: 30px;
+            drop-shadow-offset-y: 10px;
+            drop-shadow-color: #000000aa;
+            EdgeLight { radius: parent.border-radius; panel: T.panel; accent: T.accent; }
+            TouchArea { }   // gaps between rows don't close it
+            // wheel only (a drag-scroll Flickable delays the press on a row)
+            Flickable {
+                interactive: false;
+                content-height: sel.preferred-height;
+                sel := VerticalLayout {
+                    width: list.width;
+                    padding: 6px;
+                    for o in SDrop.opts: MenuRow {
+                        text: o.label;
+                        tick-room: true;
+                        on: o.value == SDrop.value;
+                        clicked => {
+                            SDrop.open = false;
+                            S.set(SDrop.key, o.value);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+// .seg: segmented buttons
+component SSeg inherits Rectangle {
+    in property <[SOpt]> opts;
+    in property <string> value;
+    callback picked(string);
+    height: 38px;
+    width: sb.preferred-width;
+    sb := SegBox {
+        fill: T.bg;
+        for o in root.opts: SegPart {
+            width: st.preferred-width + 28px;
+            on: o.value == root.value;
+            hover: sta.has-hover;
+            picked: T.panel2;
+            st := Text {
+                text: o.label;
+                font-size: T.fs-s;
+                font-weight: 500 + T.fw;
+                color: o.value == root.value || sta.has-hover ? T.text : T.muted;
+            }
+            sta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.picked(o.value); }
+            }
+        }
+    }
+}
+
+// A set key is just its key caps, no key is a quiet "+ Set key"; both get a faint box under the mouse, so they read as
+// buttons without five boxes in a column. Listening = a violet edge + "Press keys…". Same side room for both, so the
+// right edges line up.
+component HkBtn inherits Rectangle {
+    in property <[string]> keys;
+    in property <bool> listen;
+    in property <string> off-text; // no key set: "" = "Set key"; 10 Nov: KDE has no key = "No key in KDE"
+    in property <bool> pad;        // the controller: off-text is what to do
+    callback clicked;
+    property <bool> empty: !root.listen && root.keys.length == 0;
+    width: hl.preferred-width + 16px;
+    height: 36px;
+    border-radius: T.r-m;
+    border-width: root.listen || ta.has-hover ? 1px : 0;
+    border-color: root.listen ? T.accent : T.hover;
+    background: root.listen ? T.accent.with-alpha(0.06) : ta.has-hover ? T.text.with-alpha(0.04) : transparent;
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    hl := HorizontalLayout {
+        alignment: center;
+        spacing: 6px;
+        if root.listen: Text {
+            text: root.pad ? root.off-text : Tr.t("Press keys…");
+            font-size: T.fs-s;
+            color: T.accent-text;
+            vertical-alignment: center;
+        }
+        if root.empty && (root.pad || root.off-text == ""): Path {
+            y: (parent.height - 12px) / 2;
+            width: 12px;
+            height: 12px;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: Ic.plus;
+            stroke: ta.has-hover ? T.accent-text : T.muted;
+            stroke-width: 2.2px;
+        }
+        if root.empty: Text {
+            text: root.off-text == "" ? Tr.t("Set key") : Tr.t(root.off-text);
+            font-size: T.fs-s;
+            color: ta.has-hover ? T.accent-text : T.muted;
+            vertical-alignment: center;
+        }
+        if !root.listen: HorizontalLayout {
+            spacing: 4px;
+            for k in root.keys: Rectangle {
+                y: 4px;
+                height: 28px;
+                width: max(30px, kt.preferred-width + 20px);
+                border-radius: T.r-s;
+                background: T.panel2;
+                border-width: 1phx;
+                border-color: T.hover;
+                Rectangle {
+                    y: parent.height - 3px;
+                    height: 3px;
+                    background: T.hover;
+                    border-bottom-left-radius: T.r-s;
+                    border-bottom-right-radius: T.r-s;
+                }
+                kt := Text {
+                    y: 5px;
+                    text: k;
+                    font-size: T.fs-s;
+                    font-weight: 600 + T.fw;
+                    color: T.text;
+                }
+            }
+        }
+    }
+}
+
+// a small text box that saves on Enter / when it loses focus
+component SField inherits Rectangle {
+    in property <string> value;
+    in property <length> w: 70px;
+    callback commit(string);
+    preferred-width: w;
+    min-width: 60px;
+    height: 34px;
+    border-radius: T.r-m;
+    border-width: 1phx;
+    border-color: ti.has-focus ? T.accent : T.line;
+    background: T.bg;
+    ti := TextInput {
+        selection-background-color: T.accent.with-alpha(0.45);
+        selection-foreground-color: T.text;
+        x: 10px;
+        width: parent.width - 20px;
+        text: root.value;
+        font-size: T.fs-s;
+        color: T.text;
+        vertical-alignment: center;
+        single-line: true;
+        accepted => { root.commit(self.text); }
+        changed has-focus => {
+            if (!self.has-focus && self.text != root.value) {
+                root.commit(self.text);
+            }
+        }
+    }
+}
+
+// Where a game's clips go, as a word: a click swaps it. Quiet, because most people never change it.
+component FolderBtn inherits Rectangle {
+    in property <bool> own;
+    callback clicked;
+    width: fl.preferred-width;
+    height: 30px;
+    border-radius: T.r-m;
+    background: fta.has-hover ? T.text.with-alpha(0.06) : transparent;
+    fl := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 7px;
+        VerticalLayout {
+            alignment: center;
+            Icon { width: 15px; height: 15px; commands: Ic.folder; stroke: root.own ? T.accent-text : T.dim; stroke-width: 2px; }
+        }
+        Text {
+            text: Tr.t(root.own ? "Own folder" : "Main folder");
+            font-size: T.fs-s;
+            color: root.own || fta.has-hover ? T.text : T.muted;
+            vertical-alignment: center;
+        }
+    }
+    fta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    TipArea {
+        text: Tr.t(root.own ? "Its clips go in a folder of its own. Click for the main folder" : "Its clips go in the main folder. Click for a folder of its own");
+        hover: fta.has-hover;
+    }
+}
+
+// .chk: small checkbox + label
+component SCheck inherits Rectangle {
+    in property <bool> on;
+    in property <string> text;
+    in property <string> tip;
+    callback toggled(bool);
+    width: hl.preferred-width;
+    height: 30px;
+    hl := HorizontalLayout {
+        spacing: 7px;
+        Rectangle {
+            y: 7px;
+            width: 16px;
+            height: 16px;
+            border-radius: T.r-s;
+            border-width: root.on ? 0 : 1.5px;
+            border-color: T.dim;
+            background: root.on ? T.accent : transparent;
+            if root.on: Icon {
+                width: 12px;
+                height: 12px;
+                commands: Ic.check;
+                stroke: T.on-accent;
+                stroke-width: 2.6px;
+            }
+        }
+        Text {
+            text: root.text;
+            font-size: T.fs-s;
+            color: T.muted;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.toggled(!root.on); }
+    }
+    TipArea {
+        text: root.tip;
+        hover: ta.has-hover;
+    }
+}
+
+// one .row
+// 29 Nov 2026: a TouchArea so the row knows the mouse is over it (also over its controls); `flat` = the
+// Settings page's boxless rows: side padding, a faint fill + short violet line on mouse-over, × only on mouse-over
+export component RowView inherits TouchArea {
+    in property <SRow> r;
+    in property <bool> last;
+    in property <bool> flat;
+    property <bool> hov: root.flat && root.has-hover && root.plain && !root.r.dep;
+    // D natural (11 Nov 2026): page column >= 1000 px -> controls sit right of their label, texts stop at 640 px
+    in property <bool> wide;
+    in property <length> tw: 200px;
+    property <length> desc-max: root.wide ? 640px : 100000px;
+    // theme cards: a fixed height, all 24 fit one screen at 1440 x 900
+    property <float> ts: 0.95;
+    property <bool> plain: r.kind != "cardparts" && r.kind != "seg" && r.kind != "presets" && r.kind != "themes" && r.kind != "usage" && r.kind != "game" && r.kind != "path" && r.kind != "info";
+    property <[color]> pal: [T.accent, #3ddc97, #4fb8f0, #f0a93a, #e0609e, #8a96a8, #f07a1a, #6a6ff0];
+    // the hover light fades out over 180 ms (in over 70 ms), so moving down the list leaves a short trail - like the
+    // site's preview, a bit shorter (7 Dec 2026)
+    Rectangle {
+        background: T.text.with-alpha(0.03);
+        opacity: root.hov ? 1 : 0;
+        animate opacity { duration: root.hov ? 70ms : 180ms; enabled: T.motion; }
+        Rectangle {
+            x: 0;
+            y: 10px;
+            width: 2px;
+            height: parent.height - 20px;
+            border-radius: self.width / 2;
+            background: T.accent;
+        }
+    }
+    lay := VerticalLayout {
+        padding-left: root.flat ? 12px : 0;
+        padding-right: root.flat ? 12px : 0;
+        padding-top: root.r.kind == "presets" || root.r.kind == "themes" || root.r.kind == "usage" ? 12px : 14px;
+        padding-bottom: root.r.kind == "presets" || root.r.kind == "themes" || root.r.kind == "usage" ? 12px : 14px;
+        opacity: root.r.dep ? 0.45 : 1;
+        // label + controls on one line
+        // Slint 1.18 measures a layout that sits directly in an `if` without its width: wrapped labels counted as one line,
+        // so the page (Flickable content-height = body.preferred-height) came out too short and its end could not be
+        // scrolled to (App Settings, 10 Nov). In a conditional Rectangle whose height reads the layout's own
+        // preferred-height, the layout is measured at its real width. Same for the other wrapped blocks below.
+        if root.plain: Rectangle {
+        height: rowl.preferred-height;
+        rowl := HorizontalLayout {
+            spacing: 14px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                max-width: root.desc-max;
+                alignment: center;
+                spacing: 4px;
+                if root.r.key == "invites": HorizontalLayout {
+                    alignment: start;
+                    spacing: 6px;
+                    Text { text: root.r.label; font-size: T.fs-m; font-weight: 600 + T.fw; color: T.text; }
+                    InviteHide { over: root.has-hover; }
+                }
+                if root.r.label != "" && root.r.key != "invites": Text {
+                    text: root.r.label;
+                    font-size: T.fs-m;
+                    font-weight: 600 + T.fw;
+                    // key "red" = Echo's red title (cloud logins locked)
+                    color: root.r.key == "red" ? #f87171 : T.text;
+                    wrap: word-wrap;
+                }
+                if root.r.sub != "": Text {
+                    text: root.r.sub;
+                    font-size: T.fs-s;
+                    color: root.r.kind == "ecacct" && root.r.vtext == "err" ? #f87171 : T.muted;
+                    wrap: word-wrap;
+                    max-width: root.desc-max;
+                }
+                // Echo's .ecbar: 6 px, max 320 px, accent fill (red over 95 %); num < 0 = space not known yet
+                if root.r.kind == "ecacct" && root.r.num >= 0: Rectangle {
+                    height: 8px;
+                    Rectangle {
+                        x: 0;
+                        y: 2px;
+                        height: 6px;
+                        width: min(320px, parent.width);
+                        border-radius: self.height / 2;
+                        background: T.line;
+                        clip: true;
+                        Rectangle {
+                            x: 0;
+                            width: parent.width * min(1, root.r.num);
+                            background: root.r.num > 0.95 ? #ef4444 : T.accent;
+                        }
+                    }
+                }
+            }
+            // D natural: the texts stop at 640 px; this gap keeps the controls at the right edge
+            if root.wide: Rectangle { horizontal-stretch: 1; }
+            // value text (controller names, used space)
+            if root.r.vtext != "" && (root.r.kind == "button"): Text {
+                text: root.r.vtext;
+                font-size: T.fs-s;
+                color: T.muted;
+                vertical-alignment: center;
+            }
+            if root.r.key == "invites": InviteBadges { }
+            if root.r.kind == "slider" || root.r.kind == "slider-dimsw": HorizontalLayout {
+                spacing: 14px;
+                alignment: end;
+                sl := SSlider {
+                    y: (parent.height - self.height) / 2;
+                    track: root.tw; ring: root.r.max > 2.01;
+                    value: root.r.num;
+                    lo: root.r.min;
+                    hi: root.r.max;
+                    step: root.r.step;
+                    commit(v) => { S.set(root.r.key, v); }
+                }
+                Text {
+                    width: 70px;
+                    text: Tr.t(root.r.max <= 2.01 ? round(sl.v * 100) + "%" : round(sl.v) + " Mbps");
+                    font-family: "JetBrains Mono";
+                    font-size: T.fs-s;
+                    color: T.accent-text;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+                if root.r.key2 != "": SSwitch {
+                    y: (parent.height - self.height) / 2;
+                    on: root.r.on2;
+                    dim: root.r.kind == "slider-dimsw";
+                    toggled(v) => { S.set(root.r.key2, v ? "true" : "false"); }
+                }
+            }
+            if root.r.kind == "select": SSelect {
+                y: (parent.height - self.height) / 2;
+                opts: root.r.opts;
+                value: root.r.value;
+                label: root.r.vtext;
+                key: root.r.key;
+            }
+            if root.r.kind == "select" && root.r.opts2.length > 0: SSelect {
+                y: (parent.height - self.height) / 2;
+                opts: root.r.opts2;
+                value: root.r.value2;
+                label: root.r.vtext2;
+                key: root.r.key2;
+            }
+            // Echo's #bgfx: select + "Still" checkbox
+            if root.r.kind == "selectchk": SSelect {
+                y: (parent.height - self.height) / 2;
+                opts: root.r.opts;
+                value: root.r.value;
+                label: root.r.vtext;
+                key: root.r.key;
+            }
+            if root.r.kind == "selectchk": SCheck {
+                y: (parent.height - self.height) / 2;
+                text: Tr.t("Still");
+                on: root.r.on2;
+                tip: Tr.t("Shows one still picture instead of an animation");
+                toggled(v) => { S.set(root.r.key2, v ? "true" : "false"); }
+            }
+            if root.r.kind == "select" && root.r.key2 != "" && root.r.opts2.length == 0: SSwitch {
+                y: (parent.height - self.height) / 2;
+                on: root.r.on2;
+                toggled(v) => { S.set(root.r.key2, v ? "true" : "false"); }
+            }
+            // taking a key away: in front of it and only under the mouse, so the keys end where all other controls end
+            if root.r.kind == "hotkey" && root.r.act != "": IconBtn {
+                y: (parent.height - self.height) / 2;
+                opacity: root.flat && !root.has-hover ? 0 : 1;
+                icon: Ic.x;
+                danger: true;
+                tip: Tr.t(root.r.opts.length > 0 && root.r.key != "pad" ? "Remove" : "Turn off");
+                clicked => { S.act(root.r.act); }
+            }
+            if root.r.kind == "hotkey": Rectangle {
+                // the button's own 8 px beside the last key stick out when nothing follows
+                width: hb.width - (root.r.opts.length > 0 || root.r.col ? 0px : 8px);
+                hb := HkBtn {
+                    x: 0;
+                    y: (parent.height - self.height) / 2;
+                    keys: root.r.keys;
+                    off-text: root.r.btn; // 10 Nov: no key set in KDE
+                    listen: root.r.listen;
+                    pad: root.r.key == "pad";
+                    clicked => { if (root.r.key == "pad") { S.act("padset"); } else { S.listen(root.r.key); } }
+                }
+            }
+            if root.r.kind == "hotkey" && root.r.col: SSwitch {
+                y: (parent.height - self.height) / 2;
+                on: root.r.on2;
+                toggled(v) => { S.set(root.r.key2, v ? "true" : "false"); }
+            }
+            // a sound: which one, hear it, on or off
+            if root.r.kind == "sound": SSelect {
+                y: (parent.height - self.height) / 2;
+                opts: root.r.opts;
+                value: root.r.value;
+                label: root.r.vtext;
+                key: root.r.key2;
+            }
+            if root.r.kind == "sound": IconBtn {
+                y: (parent.height - self.height) / 2;
+                icon: Ic.play;
+                tip: Tr.t("Preview");
+                clicked => { S.act(root.r.act); }
+            }
+            if root.r.kind == "sound": SSwitch {
+                y: (parent.height - self.height) / 2;
+                on: root.r.on;
+                toggled(v) => { S.set(root.r.key, v ? "true" : "false"); }
+            }
+            if root.r.kind == "hotkey" && root.r.opts.length > 0: SSelect {
+                y: (parent.height - self.height) / 2;
+                compact: true;
+                opts: root.r.opts;
+                value: root.r.value;
+                label: root.r.vtext;
+                key: root.r.key2;
+            }
+            if root.r.kind == "numbers": HorizontalLayout {
+                spacing: 6px;
+                for o in root.r.opts: VerticalLayout {
+                    alignment: center;
+                    spacing: 4px;
+                    if o.sub != "": Text { text: o.sub; font-size: T.fs-xs; color: T.dim; }
+                    SField {
+                        value: o.label;
+                        commit(t) => { S.set(o.value, t); }
+                    }
+                }
+            }
+            if root.r.kind == "colors": HorizontalLayout {
+                spacing: 8px;
+                for o[i] in root.r.opts: VerticalLayout {
+                    spacing: 3px;
+                    Text {
+                        text: Tr.t(i == 0 ? "Accent" : i == 1 ? "Background" : "Highlight");
+                        font-size: T.fs-xs;
+                        color: T.dim;
+                    }
+                    sw := Rectangle {
+                        width: 96px;
+                        height: 30px;
+                        border-radius: T.r-m;
+                        background: T.panel2;
+                        border-width: 1phx;
+                        border-color: swa.has-hover ? T.accent : T.line;
+                        HorizontalLayout {
+                            padding: 5px;
+                            spacing: 7px;
+                            Rectangle {
+                                width: 20px;
+                                border-radius: T.r-s;
+                                background: o.sub == "" ? T.panel : T.accent;
+                                // the colour itself: Rust puts it into T via Cp while picking; here the hex text says it
+                                Rectangle {
+                                    border-radius: T.r-s;
+                                    background: i == 0 ? T.accent : i == 1 ? T.bg : T.hi;
+                                    border-width: 1phx;
+                                    border-color: #ffffff30;
+                                }
+                            }
+                            Text {
+                                text: o.label;
+                                font-size: T.fs-s;
+                                color: T.muted;
+                                vertical-alignment: center;
+                            }
+                        }
+                        swa := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { Cp.open-at(o.value, sw.absolute-position.x, sw.absolute-position.y + 34px); }
+                        }
+                    }
+                }
+            }
+            // Echo's button groups wrap (flex-wrap, right-aligned) instead of squeezing the label to
+            // one word per line or running past the box (Echo Cloud: 4 buttons, "Add a cloud": 5)
+            // the Echo Cloud account: one even row (wrapping made two uneven lines with a small Delete under them)
+            if root.r.kind == "ecacct": HorizontalLayout {
+                spacing: 6px;
+                alignment: end;
+                for o[i] in root.r.opts: Btn {
+                    y: (parent.height - self.height) / 2;
+                    height: 34px;
+                    text: o.label;
+                    primary: i == 0 && o.value != "ecplans";   // an offer stays grey
+                    flat: true;
+                    danger: o.value == "ecdelete";
+                    clicked => { S.act(o.value); }
+                }
+            }
+            if root.r.kind == "buttons": FlexboxLayout {
+                flex-wrap: wrap;
+                alignment: end;
+                cross-axis-alignment: center;
+                spacing-horizontal: 6px;
+                spacing-vertical: 6px;
+                max-width: max(200px, root.width * 0.6);
+                for o[i] in root.r.opts: Btn {
+                    text: o.label;
+                    // sub "sm" = Echo's quiet .btn.sm (Delete account…)
+                    small: o.sub == "sm";
+                    primary: false;   // five clouds, none of them the one to take
+                    clicked => {
+                        S.act(o.value);
+                        // Echo's ownMenu - a small menu under "Own server…" (the shared list; the pick
+                        // comes back as S.set("cloudown", kind) -> cloud.rs own_pick)
+                        if (o.value == "cloud:own") {
+                            SDrop.opts = [
+                                { value: "webdav", label: "WebDAV (Nextcloud, ownCloud, most NAS)", sub: "" },
+                                { value: "sftp", label: "SFTP (any server or PC with SSH)", sub: "" },
+                                { value: "s3", label: "S3 storage (MinIO, R2, B2, Wasabi…)", sub: "" },
+                                { value: "folder", label: "A folder (NAS share, second drive…)", sub: "" },
+                            ];
+                            SDrop.value = "";
+                            SDrop.key = "cloudown";
+                            SDrop.bx = self.absolute-position.x;
+                            SDrop.by = self.absolute-position.y;
+                            SDrop.bw = max(self.width, 320px);
+                            SDrop.bh = self.height;
+                            SDrop.open = true;
+                        }
+                    }
+                }
+            }
+            if root.r.btn != "" && root.r.kind != "path" && root.r.kind != "hotkey": Btn {
+                y: (parent.height - self.height) / 2;
+                // alone in its row it is as wide as the lists above and below it
+                width: root.r.kind == "button" && root.r.btn2 == "" ? max(140px, self.natural-w) : self.natural-w;
+                text: root.r.btn;
+                primary: root.r.key == "red";
+                // Echo Cloud's "Continue with Discord": Discord's own blue and its logo, like the website's button
+                brand: root.r.act == "ecdiscord" ? #5865f2 : transparent;
+                logo: root.r.act == "ecdiscord" ? Ic.discord-logo : "";
+                clicked => { S.act(root.r.act); }
+            }
+            if root.r.btn2 != "" && root.r.kind != "path": Btn {
+                y: (parent.height - self.height) / 2;
+                text: root.r.btn2;
+                clicked => { S.act(root.r.act2); }
+            }
+            if root.r.kind == "switch": SSwitch {
+                y: (parent.height - self.height) / 2;
+                on: root.r.on;
+                toggled(v) => { S.set(root.r.key, v ? "true" : "false"); }
+            }
+        }
+        }
+        if root.r.key == "invites" && Inv.link-room: Rectangle { height: 54px; InviteLink { x: 0; y: 12px; width: min(parent.width, 460px); } }
+        // Echo's #megarow - the login fields + Connect under the title / help (was one dialog per field)
+        if root.r.kind == "login": HorizontalLayout {
+            padding-top: 10px;
+            spacing: 6px;
+            alignment: end;
+            for f[i] in Login.fields: Rectangle {
+                preferred-width: f.w;
+                min-width: 60px;
+                height: 34px;
+                if f.kind == "button": Btn {
+                    text: f.ph;
+                    clicked => { Login.pick(); }
+                }
+                if f.kind != "button": Rectangle {
+                    border-radius: T.r-m;
+                    border-width: 1phx;
+                    border-color: ti.has-focus ? T.accent : T.line;
+                    background: T.bg;
+                    if ti.text == "": Text {
+                        x: 10px;
+                        width: parent.width - 20px;
+                        text: f.ph;
+                        font-size: T.fs-s;
+                        color: T.dim;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    ti := TextInput {
+                        selection-background-color: T.accent.with-alpha(0.45);
+                        selection-foreground-color: T.text;
+                        x: 10px;
+                        width: parent.width - 20px;
+                        text: f.value;
+                        input-type: f.kind == "password" ? InputType.password : InputType.text;
+                        font-size: T.fs-s;
+                        color: T.text;
+                        vertical-alignment: center;
+                        single-line: true;
+                        init => {
+                            if (i == 0 && Login.want-focus) {
+                                Login.want-focus = false;
+                                self.focus();
+                            }
+                        }
+                        edited => { Login.edited(f.key, self.text); }
+                        accepted => {
+                            Login.edited(f.key, self.text);
+                            Login.go();
+                        }
+                    }
+                }
+            }
+            Btn {
+                text: Tr.t("Connect");
+                primary: true;
+                clicked => { Login.go(); }
+            }
+        }
+        // self-test results under the row - Echo's #stres lines (✓/✗, name, detail; "…" while it
+        // runs) or the setup's #sutest (one coloured line each: value okline / badline)
+        if root.r.kind == "button" && root.r.opts.length > 0: Rectangle {
+        height: testl.preferred-height; // see the plain row
+        testl := VerticalLayout {
+            padding-top: 8px;
+            for o in root.r.opts: VerticalLayout {
+                if o.value == "okline" || o.value == "badline": Text {
+                    text: o.sub;
+                    font-size: T.fs-s;
+                    color: o.value == "okline" ? #3ddc97 : #ff5c7a;
+                    wrap: word-wrap;
+                }
+                if o.value != "okline" && o.value != "badline": Rectangle {
+                    height: strl.preferred-height;
+                    Rectangle {
+                        y: 0;
+                        height: 1phx;
+                        background: T.line;
+                    }
+                    strl := HorizontalLayout {
+                        width: parent.width;
+                        height: parent.height;
+                        padding-top: 6px;
+                        padding-bottom: 6px;
+                        padding-left: 2px;
+                        padding-right: 2px;
+                        spacing: 10px;
+                        Text {
+                            width: 18px;
+                            text: Tr.t(o.value == "ok" ? "✓" : o.value == "bad" ? "×" : o.value == "wait" ? "…" : "");
+                            font-size: T.fs-s;
+                            font-weight: 700 + T.fw;
+                            color: o.value == "ok" ? #3ddc97 : o.value == "bad" ? #ff5c7a : T.muted;
+                            horizontal-alignment: center;
+                        }
+                        if o.label != "": Text {
+                            min-width: 190px;
+                            text: o.label;
+                            font-size: T.fs-s;
+                            font-weight: 600 + T.fw;
+                            color: T.text;
+                        }
+                        Text {
+                            text: o.sub;
+                            font-size: T.fs-s;
+                            color: T.muted;
+                            wrap: word-wrap;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                }
+            }
+        }
+        }
+        // .row.col: label (and hint) on top, segmented buttons below
+        if root.r.kind == "seg" && !root.wide: Rectangle {
+        height: segl.preferred-height; // see the plain row
+        segl := VerticalLayout {
+            spacing: 10px;
+            VerticalLayout {
+                spacing: 2px;
+                Text {
+                    text: root.r.label;
+                    font-size: T.fs-m;
+                    font-weight: 600 + T.fw;
+                    color: T.text;
+                }
+                if root.r.sub != "": Text {
+                    text: root.r.sub;
+                    font-size: T.fs-s;
+                    color: T.muted;
+                    wrap: word-wrap;
+                }
+            }
+            HorizontalLayout {
+                alignment: start;
+                SSeg {
+                    opts: root.r.opts;
+                    value: root.r.value;
+                    picked(v) => { S.set(root.r.key, v); }
+                }
+            }
+        }
+        }
+        // D natural: wide page -> the buttons sit right of the label, like switches and dropdowns
+        if root.r.kind == "seg" && root.wide: Rectangle {
+        height: segw.preferred-height; // see the plain row
+        segw := HorizontalLayout {
+            spacing: 14px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                max-width: root.desc-max;
+                alignment: center;
+                spacing: 4px;
+                Text {
+                    text: root.r.label;
+                    font-size: T.fs-m;
+                    font-weight: 600 + T.fw;
+                    color: T.text;
+                    wrap: word-wrap;
+                }
+                if root.r.sub != "": Text {
+                    text: root.r.sub;
+                    font-size: T.fs-s;
+                    color: T.muted;
+                    wrap: word-wrap;
+                    max-width: root.desc-max;
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            SSeg {
+                y: (parent.height - self.height) / 2;
+                opts: root.r.opts;
+                value: root.r.value;
+                picked(v) => { S.set(root.r.key, v); }
+            }
+        }
+        }
+        // .qseg presets
+        if root.r.kind == "presets": SegBox {
+            height: 58px;
+            fill: T.bg;
+            for o in root.r.opts: SegPart {
+                horizontal-stretch: 1;
+                on: o.value == root.r.value;
+                hover: pa.has-hover;
+                picked: T.panel2;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: o.label;
+                        font-size: T.fs-s;
+                        font-weight: 600 + T.fw;
+                        horizontal-alignment: center;
+                        color: o.value == root.r.value || pa.has-hover ? T.text : T.muted;
+                    }
+                    Text {
+                        text: o.sub;
+                        font-size: T.fs-xs;
+                        horizontal-alignment: center;
+                        color: o.value == root.r.value ? T.muted : T.dim;
+                    }
+                }
+                pa := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { S.set("preset", o.value); }
+                }
+            }
+            if root.r.value == "": SegPart {
+                horizontal-stretch: 1;
+                on: true;
+                picked: T.accent.with-alpha(0.12);
+                Text {
+                    text: Tr.t("Custom");
+                    font-size: T.fs-s;
+                    color: T.accent2;
+                }
+            }
+        }
+        // .themegrid (13 Nov 2026, full rows): fit = how many 165 px cards + 12 px gaps fit; the
+        // columns are the largest of 12 / 8 / 6 / 4 that fits (below 4: fit), so the 24 cards always make full rows -
+        // never 5 or 7. The cards widen to fill the row; rows fill left to right. Same rule as Aimdot's ThemeGrid.
+        if root.r.kind == "themes": Rectangle {
+            property <length> gap: 12px;
+            property <int> fit: max(1, floor((self.width + self.gap) / (165px + self.gap)));
+            property <int> cols: self.fit >= 12 ? 12 : self.fit >= 8 ? 8 : self.fit >= 6 ? 6 : self.fit >= 4 ? 4 : self.fit;
+            property <length> cw: (self.width - (self.cols - 1) * self.gap) / self.cols;
+            property <length> ch: 70px * root.ts + 34px;
+            height: ceil(S.themes.length / self.cols) * (self.ch + self.gap) - self.gap;
+            for c[i] in S.themes: Rectangle {
+                x: mod(i, parent.cols) * (parent.cw + parent.gap);
+                y: floor(i / parent.cols) * (parent.ch + parent.gap);
+                width: parent.cw;
+                height: parent.ch;
+                border-radius: T.r-l;
+                border-width: c.on ? 2px : 1px;
+                border-color: c.on ? T.accent : tca.has-hover ? T.hover : T.line;
+                background: T.bg;
+                // tiny preview of the app in this theme
+                Rectangle {
+                    x: 8px * root.ts;
+                    y: 8px * root.ts;
+                    width: parent.width - 16px * root.ts;
+                    height: 62px * root.ts;
+                    border-radius: T.r-l * root.ts / 2; // the app at half size
+                    background: c.bg;
+                    clip: true;
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * 0.26;
+                        background: c.rail;
+                        for i in 3: Rectangle {
+                            x: 5px * root.ts;
+                            y: (8px + i * 10px) * root.ts;
+                            width: parent.width - 10px * root.ts;
+                            height: 5px * root.ts;
+                            border-radius: self.height / 2;
+                            background: i == 0 ? c.accent : c.panel;
+                        }
+                    }
+                    for i in 2: Rectangle {
+                        x: parent.width * 0.26 + 8px * root.ts + i * (parent.width * 0.74 - 16px * root.ts) / 2;
+                        y: 12px * root.ts;
+                        width: (parent.width * 0.74 - 24px * root.ts) / 2;
+                        height: 40px * root.ts;
+                        border-radius: T.r-m * root.ts / 2;
+                        background: c.panel;
+                        Rectangle {
+                            x: 5px * root.ts;
+                            y: parent.height - 10px * root.ts;
+                            width: parent.width * 0.5;
+                            height: 4px * root.ts;
+                            border-radius: self.height / 2;
+                            background: i == 0 ? c.accent : c.text.with-alpha(0.3);
+                        }
+                    }
+                }
+                Text {
+                    x: 10px;
+                    y: 70px * root.ts + 6px;
+                    text: Tr.t(c.name);
+                    font-size: T.fs-s;
+                    font-weight: (c.on ? 600 : 500) + T.fw;
+                    color: c.on ? T.text : T.muted;
+                }
+                tca := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { S.set("theme", c.id); }
+                }
+            }
+        }
+        // What's using space: stacked bar + legend
+        if root.r.kind == "usage": VerticalLayout {
+            spacing: 12px;
+            Rectangle {
+                height: 14px;
+                border-radius: self.height / 2;
+                background: T.panel2;
+                clip: true;
+                // keys[i] = where segment i starts (0..1), value = its share
+                for o[i] in root.r.opts: Rectangle {
+                    x: parent.width * root.r.keys[i].to-float();
+                    width: parent.width * o.value.to-float();
+                    background: root.pal[mod(i, 8)];
+                }
+            }
+            Rectangle {
+                height: legend.preferred-height;
+                legend := FlexboxLayout {
+                    width: parent.width;
+                    flex-wrap: wrap;
+                    alignment: start;
+                    spacing-horizontal: 26px;
+                    spacing-vertical: 8px;
+                    for o[i] in root.r.opts: HorizontalLayout {
+                        spacing: 7px;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle { width: 10px; height: 10px; border-radius: self.height / 2; background: root.pal[mod(i, 8)]; }
+                        }
+                        Text { text: o.label; font-size: T.fs-s; color: T.muted; vertical-alignment: center; }
+                        Text { text: o.sub; font-size: T.fs-s; font-weight: 600 + T.fw; color: T.text; vertical-alignment: center; }
+                    }
+                }
+            }
+        }
+        // a game in "Your games"
+        if root.r.kind == "game": HorizontalLayout {
+            spacing: 12px;
+            Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: 26px;
+                height: 26px;
+                border-radius: T.r-s;
+                background: T.panel2;
+                clip: true;
+                // Echo's game icon (g.icon), else the first letter
+                if root.r.icon.width == 0: Text {
+                    text: root.r.value;
+                    font-size: T.fs-s;
+                    font-weight: 700 + T.fw;
+                    color: T.muted;
+                }
+                if root.r.icon.width > 0: Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.r.icon;
+                    image-fit: contain;
+                }
+            }
+            Text {
+                text: root.r.label;
+                font-size: T.fs-m;
+                font-weight: 600 + T.fw;
+                color: T.text;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            IconBtn {
+                y: (parent.height - self.height) / 2;
+                opacity: root.has-hover ? 1 : 0;
+                icon: Ic.x;
+                danger: true;
+                tip: Tr.t("Not a game? Remove it");
+                clicked => { S.act(root.r.act); }
+            }
+            // Echo's [Move to FiveM] (GTA V row with clips filed as GTA V)
+            if root.r.btn != "": Btn {
+                y: (parent.height - self.height) / 2;
+                small: true;
+                text: root.r.btn;
+                tip: Tr.t("If these are FiveM clips, move them into the FiveM folder");
+                clicked => { S.act(root.r.act2); }
+            }
+            if root.r.on: FolderBtn {
+                y: (parent.height - self.height) / 2;
+                own: root.r.on2;
+                clicked => { S.set("game_folder:" + root.r.key, root.r.on2 ? "false" : "true"); }
+            }
+            SSwitch {
+                y: (parent.height - self.height) / 2;
+                on: root.r.on;
+                toggled(v) => { S.set("game_record:" + root.r.key, v ? "true" : "false"); }
+            }
+        }
+        // clips folder: label 150 px, path box, Open
+        if root.r.kind == "path": Rectangle {
+        height: pathl.preferred-height; // see the plain row
+        pathl := VerticalLayout {
+            spacing: 6px;
+            HorizontalLayout {
+                spacing: 14px;
+                Text {
+                    width: 150px;
+                    text: root.r.label;
+                    font-size: T.fs-m;
+                    font-weight: 600 + T.fw;
+                    color: T.text;
+                    vertical-alignment: center;
+                }
+                SField {
+                    horizontal-stretch: 1;
+                    w: 300px;
+                    value: root.r.value;
+                    commit(t) => { S.set(root.r.key, t); }
+                }
+                if root.r.btn2 != "": Btn {
+                    text: root.r.btn2;
+                    clicked => { S.act(root.r.act2); }
+                }
+                Btn {
+                    text: root.r.btn;
+                    clicked => { S.act(root.r.act); }
+                }
+            }
+            Text {
+                text: root.r.sub;
+                font-size: T.fs-s;
+                color: T.dim;
+                wrap: word-wrap;
+            }
+        }
+        }
+        // plain text (notes inside a box)
+        if root.r.kind == "cardparts": CardBox {
+            title: root.r.label; said: root.r.sub; mode: root.r.value; own: root.r.on; strip: root.r.num; face: root.r.max; name: root.r.act; tint: root.r.tint; clip-name: root.r.vtext; clip-game: root.r.act2; clip-time: root.r.key2; clip-pic: root.r.icon;
+            has: root.r.opts.length > 5; who: root.r.opts[0].sub == "1"; game: root.r.opts[1].sub == "1"; time: root.r.opts[2].sub == "1"; about: root.r.opts[3].sub == "1"; follow: root.r.opts[4].sub == "1"; echo: root.r.opts[5].sub == "1";
+            part(k, v) => { S.set("co_part_" + k, v ? "true" : "false"); }
+            SSeg { opts: [{ value: "banner", label: Tr.t("My banner") }, { value: "colours", label: Tr.t("My colours") }, { value: "basic", label: Tr.t("Basic") }]; value: root.r.value; picked(v) => { S.set(root.r.key, v); } }
+        }
+        if root.r.kind == "info": Rectangle {
+        height: infol.preferred-height; // see the plain row
+        infol := VerticalLayout {
+            spacing: 2px;
+            if root.r.label != "": Text {
+                text: root.r.label;
+                font-size: T.fs-m;
+                font-weight: 600 + T.fw;
+                color: T.text;
+            }
+            Text {
+                text: root.r.sub;
+                font-size: T.fs-s;
+                color: root.r.label != "" ? T.muted : T.dim;
+                wrap: word-wrap;
+            }
+        }
+        }
+    }
+    // dimmed rows: not clickable, the reason as a tooltip
+    if root.r.dep: dta := TouchArea {
+        mouse-cursor: not-allowed;
+        TipArea {
+            text: root.r.why;
+            hover: dta.has-hover;
+        }
+    }
+    if !root.last || root.flat: Rectangle {
+        y: parent.height - 1px;
+        height: 1phx;
+        background: root.flat ? T.line.mix(T.bg, 0.6) : #ffffff0d;   // softer than a box edge: rows only need a hint
+    }
+}
+
+// 29 Nov 2026: no box - the open page is a purple fade from a thin line
+// on the left, over the group's band; hover a faint fill. Echo's own icons, one part softly filled (`fill-icon`).
+component SNavBtn inherits Rectangle {
+    in property <string> label;
+    in property <string> icon;
+    in property <string> fill-icon;
+    in property <bool> on;
+    in property <bool> faded;
+    callback clicked;
+    height: 32px;
+    border-top-right-radius: T.r-m;
+    border-bottom-right-radius: T.r-m;
+    background: on ? @linear-gradient(90deg, T.accent.with-alpha(0.25) 0%, T.accent.with-alpha(0.03) 100%) : transparent;
+    opacity: faded ? 0.45 : 1;
+    // 30 Nov 2026: the mouse-over glow comes in fast and fades out slowly, so moving up and down the list leaves a
+    // soft trail behind the mouse
+    property <bool> glow: !root.on && ta.has-hover;
+    // the icon and the word fade back the same way
+    property <color> ink: root.on ? T.accent-text : root.glow ? T.text : T.dim;
+    animate ink { duration: root.glow || root.on ? 70ms : 520ms; easing: ease-out; enabled: T.motion; }
+    property <color> word: root.on || root.glow ? T.text : T.muted;
+    animate word { duration: root.glow || root.on ? 70ms : 520ms; easing: ease-out; enabled: T.motion; }
+    Rectangle {
+        border-top-right-radius: T.r-m;
+        border-bottom-right-radius: T.r-m;
+        background: @linear-gradient(90deg, T.text.with-alpha(0.09) 0%, T.text.with-alpha(0) 100%);
+        opacity: root.glow ? 1 : 0;
+        animate opacity { duration: root.glow ? 70ms : 520ms; easing: ease-out; enabled: T.motion; }
+    }
+    if root.on: Rectangle {
+        x: 0;
+        width: 2px;
+        background: T.accent;
+    }
+    // the mouse-over line is a faint copy of the open one (same place and height), so a click only makes it brighter;
+    // a short gray line that faded out while the violet one appeared looked odd
+    Rectangle {
+        x: 0;
+        width: 2px;
+        background: T.accent.with-alpha(0.4);
+        opacity: root.glow ? 1 : 0;
+        animate opacity { duration: root.glow ? 70ms : 520ms; easing: ease-out; enabled: T.motion; }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        spacing: 10px;
+        Rectangle {
+            y: (parent.height - 16px) / 2;
+            width: 16px;
+            height: 16px;
+            if root.fill-icon != "": Path {
+                width: 16px;
+                height: 16px;
+                viewbox-width: 24;
+                viewbox-height: 24;
+                commands: root.fill-icon;
+                fill: root.ink.with-alpha(root.on ? 0.5 : 0.35);
+                stroke-width: 0px;
+            }
+            Icon {
+                width: 16px;
+                height: 16px;
+                commands: root.icon;
+                stroke: root.ink;
+            }
+        }
+        Text {
+            text: root.label;
+            font-size: T.fs-m;
+            color: root.word;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Echo's main background: radial-gradient(900px 380px at 70% -120px, accent 11 %, transparent 70%) - a soft glow in
+// the theme's colour at the top. `top` = how far above this element main's top edge is (Settings page: 68 px).
+export component TopGlow inherits Rectangle {
+    in property <length> top;
+    clip: true;
+    Rectangle {
+        x: parent.width * 0.7 - 380px;
+        y: -120px - root.top - 380px;
+        width: 760px;
+        height: 760px;
+        transform-scale-x: 900 / 380;
+        background: @radial-gradient(circle, T.accent.with-alpha(0.11) 0%, T.accent.with-alpha(0.0) 70%);
+    }
+}
+
+component ColorPop inherits Rectangle {
+    width: 250px;
+    height: 262px;
+    background: #3a3a40;
+    border-radius: T.r-s;
+    border-width: 1phx;
+    border-color: #ffffff20;
+    drop-shadow-blur: 24px;
+    drop-shadow-color: #000a;
+    EdgeLight { radius: parent.border-radius; panel: T.panel; accent: T.accent; }
+    TouchArea { }
+    // saturation (left -> right) / value (top -> bottom) square
+    sq := Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: 140px;
+        border-radius: T.r-s;
+        clip: true;
+        background: @linear-gradient(90deg, #ffffff 0%, Cp.hue-color 100%);
+        Rectangle { background: @linear-gradient(180deg, #00000000 0%, #000000 100%); }
+        Rectangle {
+            x: Cp.s * parent.width - 7px;
+            y: (1 - Cp.v) * parent.height - 7px;
+            width: 14px;
+            height: 14px;
+            border-radius: self.height / 2;
+            border-width: 2px;
+            border-color: white;
+            drop-shadow-blur: 2px;
+            drop-shadow-color: #0008;
+        }
+        sqa := TouchArea {
+            mouse-cursor: crosshair;
+            function at(fin: bool) {
+                Cp.changed(Cp.h, max(0, min(1, self.mouse-x / self.width)), max(0, min(1, 1 - self.mouse-y / self.height)), fin);
+            }
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) { self.at(false); }
+                if (e.kind == PointerEventKind.up) { self.at(true); }
+            }
+            moved => { if (self.pressed) { self.at(false); } }
+        }
+    }
+    // preview circle: double-click = RGB mode (rainbow), like Vape v4
+    prev := Rectangle {
+        x: 14px;
+        y: 152px;
+        width: 34px;
+        height: 34px;
+        border-radius: self.height / 2;
+        background: Cp.cur;
+        border-width: Cp.rgb ? 2px : 0;
+        border-color: white;
+        pa := TouchArea {
+            mouse-cursor: pointer;
+            double-clicked => { Cp.toggle-rgb(); }
+        }
+    }
+    if pa.has-hover || Cp.rgb: Text {
+        x: 8px;
+        y: 188px;
+        width: 46px;
+        horizontal-alignment: center;
+        text: Tr.t(Cp.rgb ? "RGB on" : "2× = RGB");
+        font-size: T.fs-xs;
+        color: #ddd;
+    }
+    // hue bar
+    hb := Rectangle {
+        x: 62px;
+        y: 162px;
+        width: parent.width - 76px;
+        height: 12px;
+        border-radius: self.height / 2;
+        background: @linear-gradient(90deg, #ff0000 0%, #ffff00 16.7%, #00ff00 33.3%, #00ffff 50%, #0000ff 66.7%, #ff00ff 83.3%, #ff0000 100%);
+        Rectangle {
+            x: Cp.h / 360 * parent.width - 8px;
+            y: -2px;
+            width: 16px;
+            height: 16px;
+            border-radius: self.height / 2;
+            background: Cp.hue-color;
+            border-width: 2px;
+            border-color: white;
+        }
+        hba := TouchArea {
+            mouse-cursor: pointer;
+            function at(fin: bool) {
+                Cp.changed(max(0, min(359.9, self.mouse-x / self.width * 360)), Cp.s, Cp.v, fin);
+            }
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) { self.at(false); }
+                if (e.kind == PointerEventKind.up) { self.at(true); }
+            }
+            moved => { if (self.pressed) { self.at(false); } }
+        }
+    }
+    // R G B
+    HorizontalLayout {
+        x: 14px;
+        y: 202px;
+        width: parent.width - 28px;
+        height: 30px;
+        spacing: 8px;
+        for c[i] in [Cp.r, Cp.g, Cp.b]: Rectangle {
+            border-radius: T.r-s;
+            border-width: 1phx;
+            border-color: #ffffff40;
+            ti := TextInput {
+                selection-background-color: T.accent.with-alpha(0.45);
+                selection-foreground-color: T.text;
+                x: 4px;
+                width: parent.width - 8px;
+                text: c;
+                color: white;
+                font-size: T.fs-s;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                single-line: true;
+                input-type: InputType.number;
+                accepted => {
+                    Cp.set-rgb(i == 0 ? self.text.to-float() : Cp.r, i == 1 ? self.text.to-float() : Cp.g, i == 2 ? self.text.to-float() : Cp.b);
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        x: 14px;
+        y: 236px;
+        width: parent.width - 28px;
+        height: 18px;
+        spacing: 8px;
+        for l in ["R", "G", "B"]: Text {
+            text: l;
+            color: #ddd;
+            font-size: T.fs-xs;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+// 30 Nov 2026: the Settings list (search, the Recording / Storage / App bands, the Discord line) sits in the window's
+// sidebar while Settings is open, in place of the clip list - the page gets the room its own column took
+export component SettingsNav inherits Rectangle {
+    // 29 Nov 2026: Echo's own menu icons - the outline + the part that's softly filled. Quality = a gauge (a gem
+    // was the other candidate).
+    function nav-icon(id: string, def: string) -> string {
+        id == "hotkeys" ? "M4.5 6h15A2.5 2.5 0 0 1 22 8.5v7a2.5 2.5 0 0 1-2.5 2.5h-15A2.5 2.5 0 0 1 2 15.5v-7A2.5 2.5 0 0 1 4.5 6z M2 14.5h20 M9 10.5h6"
+        : id == "quality" ? "M6 19.5A8.5 8.5 0 1 1 18 19.5 M12 13.5l3.5-3.5 M12 7.9V6.7 M7.15 10.7l-1.04-.6 M16.85 10.7l1.04-.6"
+        : id == "audio" ? "M3.5 9.5h3l4.5-4v13l-4.5-4h-3z M15 9.2a4 4 0 0 1 0 5.6 M17.8 6.5a7.8 7.8 0 0 1 0 11"
+        : id == "games" ? "M7.5 7h9a5.5 5.5 0 0 1 5.2 7.3l-.9 2.6a2.2 2.2 0 0 1-3.7.7L15 15.5H9l-2.1 2.1a2.2 2.2 0 0 1-3.7-.7l-.9-2.6A5.5 5.5 0 0 1 7.5 7z M8 9.8v3.4 M6.3 11.5h3.4 M15.5 11h.1 M17.5 12.5h.1"
+        : id == "auto" ? "M13 3L5 13.5h6L10 21l8-10.5h-6z"
+        : id == "storage" ? "M6 4h12 M4 7.5h16 M4 11h16v9H4z M10.5 13.5v4l3.5-2z"
+        : id == "cloud" ? "M7 19a5 5 0 0 1-.7-9.95A6 6 0 0 1 17.8 9 4.5 4.5 0 0 1 17.5 19z M12 16v-5 M9.8 13l2.2-2.2 2.2 2.2"
+        : id == "profile" ? "M4 5h16a1.5 1.5 0 0 1 1.5 1.5v11A1.5 1.5 0 0 1 20 19H4a1.5 1.5 0 0 1-1.5-1.5v-11A1.5 1.5 0 0 1 4 5z M9 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4z M5.8 16c.6-1.6 1.8-2.3 3.2-2.3s2.6.7 3.2 2.3 M15 9.5h3.5 M15 13h2.5"
+        : id == "appearance" ? "M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18z M12 3v18"
+        : id == "notify" ? "M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15z M10 20.5a2.2 2.2 0 0 0 4 0"
+        : id == "app" ? "M3.5 8h8.5 M17 8h3.5 M3.5 16h3.5 M12 16h8.5 M14.5 10.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4z M9.5 18.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4z"
+        : def
+    }
+    function nav-fill(id: string) -> string {
+        id == "hotkeys" ? "M4.5 6h15A2.5 2.5 0 0 1 22 8.5v6H2v-6A2.5 2.5 0 0 1 4.5 6z"
+        : id == "quality" ? "M12 15.1a1.6 1.6 0 1 0 0-3.2 1.6 1.6 0 0 0 0 3.2z M6 19.5A8.5 8.5 0 1 1 18 19.5z"
+        : id == "audio" ? "M3.5 9.5h3l4.5-4v13l-4.5-4h-3z"
+        : id == "games" ? "M7.5 7h9a5.5 5.5 0 0 1 5.2 7.3l-.9 2.6a2.2 2.2 0 0 1-3.7.7L15 15.5H9l-2.1 2.1a2.2 2.2 0 0 1-3.7-.7l-.9-2.6A5.5 5.5 0 0 1 7.5 7z"
+        : id == "auto" ? "M13 3L5 13.5h6L10 21l8-10.5h-6z"
+        : id == "storage" ? "M10.5 13.5v4l3.5-2z"
+        : id == "cloud" ? "M7 19a5 5 0 0 1-.7-9.95A6 6 0 0 1 17.8 9 4.5 4.5 0 0 1 17.5 19z"
+        : id == "profile" ? "M9 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4z M5.8 16c.6-1.6 1.8-2.3 3.2-2.3s2.6.7 3.2 2.3z"
+        : id == "appearance" ? "M12 3a9 9 0 0 1 0 18z"
+        : id == "notify" ? "M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15z"
+        : id == "app" ? "M14.5 10.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4z M9.5 18.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4z"
+        : ""
+    }
+    callback leave(); // Esc in the search box: the keys go back to the page
+    // where one row is (the tour puts its frame around it)
+    in property <string> spot;
+    out property <length> spot-y;
+    out property <length> spot-h;
+    public function focus-search() {
+        sq.focus();
+    }
+    // Settings is on show
+    in property <bool> shown;
+    // a click on an empty spot of the list (lbox) leaves the search box - Esc was the only way out. It's hidden outside
+    // Settings, so the clips list under it can be clicked.
+    // only the list slides and fades as a group. Discord under it fades by its colours instead: in a group that
+    // fades, its line and text are drawn onto a picture first and back off it at the end, and that switch flickers.
+    property <float> fade: root.shown ? 1 : 0;
+    animate fade { duration: 180ms; easing: ease-out; enabled: T.motion; }
+    // The first time Settings is opened, Discord's row lights up in the accent colour for a moment, and never again.
+    // Not while the tour points at a row here: nobody looks at the bottom then
+    property <float> lit;
+    animate lit { duration: 600ms; easing: ease-in-out; enabled: T.motion; }
+    property <int> lit-step;
+    changed shown => {
+        if (root.shown && root.spot == "" && S.once("discord_lit")) {
+            root.lit-step = 1;
+        }
+    }
+    Timer {
+        interval: root.lit-step == 1 ? 700ms : 2400ms;
+        running: root.lit-step > 0;
+        triggered => {
+            root.lit = root.lit-step == 1 ? 1 : 0;
+            root.lit-step = root.lit-step == 1 ? 2 : 0;
+        }
+    }
+    lbox := TouchArea {
+        clicked => { root.leave(); }
+        x: root.shown ? 0px : 10px;
+        width: parent.width;
+        height: parent.height;
+        opacity: root.shown ? 1 : 0;
+        animate x, opacity { duration: 180ms; easing: ease-out; enabled: T.motion; }
+        visible: self.opacity > 0.01;
+        // a short window has no room for all rows: the list scrolls, Discord under it stays
+        fl := Flickable {
+            y: 0;
+            width: parent.width;
+            height: parent.height - (Cm.links ? 41px : 0px);
+            // the open page's row is always in sight, with a bit of the list around it
+            property <length> open-y;
+            property <length> open-h;
+            function reveal(top: length, h: length) {
+                self.open-y = top;
+                self.open-h = h;
+                if (top - 24px < -self.content-y) {
+                    self.content-y = min(0px, 24px - top);
+                } else if (top + h + 24px > self.height - self.content-y) {
+                    self.content-y = min(0px, max(self.height - self.content-height, self.height - top - h - 24px));
+                }
+            }
+            content-height: max(self.height, col.preferred-height);
+            // another height, also while the window opens: from the top when the open row fits there (else the search above it was gone at the
+            // start). If not, no empty room under the last row and the open row in sight.
+            changed height => {
+                self.content-y = self.open-y + self.open-h + 24px <= self.height ? 0px : min(0px, max(self.height - self.content-height, self.content-y));
+                if (self.open-h > 0px) {
+                    self.reveal(self.open-y, self.open-h);
+                }
+            }
+            interactive: false;
+        col := VerticalLayout {
+            width: fl.width;
+            height: fl.content-height;
+            padding-top: 6px;
+            padding-bottom: 2px;
+            spacing: 2px;
+            // search: a magnifier, and the real Ctrl F keys (29 Nov 2026)
+            // the edge lights up a little under the mouse, like the library's search
+            sqh := TouchArea {
+                height: 34px;
+                Rectangle {
+                    height: 34px;
+                    border-radius: T.r-m;
+                    border-width: 1phx;
+                    border-color: sq.has-focus ? T.accent : sqh.has-hover ? T.line.mix(T.text, 0.9) : T.line;
+                    animate border-color { duration: 120ms; enabled: T.motion; }
+                    background: T.panel.with-alpha(0.45);
+                    Icon {
+                        x: 10px;
+                        y: (parent.height - self.height) / 2;
+                        width: 15px;
+                        height: 15px;
+                        commands: Ic.search;
+                        stroke: T.dim;
+                    }
+                    if sq.text == "": Text {
+                        x: 33px;
+                        // a long word stops before the keys
+                        width: parent.width - 33px - (sq.has-focus ? 8px : 66px);
+                        overflow: elide;
+                        text: Tr.t("Search settings");
+                        font-size: T.fs-s;
+                        color: T.dim;
+                        vertical-alignment: center;
+                    }
+                    FindKeys { x: parent.width - self.width - 7px; width: self.preferred-width; on: sq.text == "" && !sq.has-focus; }
+                    sq := TextInput {
+                        selection-background-color: T.accent.with-alpha(0.45);
+                        selection-foreground-color: T.text;
+                        x: 33px;
+                        width: parent.width - 44px;
+                        text <=> S.query;
+                        font-size: T.fs-s;
+                        color: T.text;
+                        vertical-alignment: center;
+                        single-line: true;
+                        edited => { S.search(self.text); }
+                        key-pressed(e) => {
+                            // Echo's Esc empties the box and leaves it (also when it's already empty)
+                            if (e.text == Key.Escape) {
+                                if (self.text != "") {
+                                    self.text = "";
+                                    S.search("");
+                                }
+                                root.leave();
+                                return accept;
+                            }
+                            reject
+                        }
+                    }
+                }
+            }
+            // each group on a band that fades out to the right; 12 px between groups
+            for n[i] in S.nav: nv := VerticalLayout {
+                // never stretched: the spare height goes to the gap above the Discord line
+                vertical-stretch: 0;
+                property <bool> last: i + 1 >= S.nav.length || S.nav[i + 1].head != "";
+                if n.head != "": Rectangle { height: 12px; }
+                band := Rectangle {
+                    vertical-stretch: 0;
+                    // the band behind the whole group, drawn once by its first row (a band per row left dark lines
+                    // between them). The fade is a picture with fine noise: it is only about ten shades, and a plain
+                    // gradient showed each one as a stripe.
+                    if n.head != "": Rectangle {
+                        y: 0;
+                        height: parent.height + (n.rows - 1) * 34px + (n.rows > 1 ? 4px : 0px);
+                        border-radius: T.r-m;
+                        clip: true;
+                        Image {
+                            width: parent.width;
+                            height: parent.height;
+                            source: @image-url("nav-fade.png");
+                            image-fit: fill;
+                            image-rendering: pixelated;
+                            colorize: T.text;
+                        }
+                    }
+                    rows := VerticalLayout {
+                        vertical-stretch: 0;
+                        padding-top: n.head != "" ? 10px : 0px;
+                        padding-bottom: nv.last ? 4px : 0px;
+                        if n.head != "": HorizontalLayout {
+                            padding-left: 10px;
+                            padding-bottom: 6px;
+                            Text {
+                                text: Tr.t(n.head);
+                                font-size: T.fs-xs;
+                                font-weight: 700 + T.fw;
+                                letter-spacing: 1px;
+                                color: T.dim;
+                            }
+                        }
+                        SNavBtn {
+                            property <bool> spotted: root.spot == n.id;
+                            property <length> ay: self.absolute-position.y;
+                            changed spotted => { if (self.spotted) { fl.reveal(self.in-list, self.height); root.spot-y = self.ay; root.spot-h = self.height; } }
+                            changed ay => { if (self.spotted) { root.spot-y = self.ay; } }
+                            // inside the list, so scrolling doesn't change it. Measured on the window (this row minus the list),
+                            // the rounding came out different on the way: the row seemed to move, and reveal() pulled the list back
+                            // to the open page while you scrolled up.
+                            property <length> in-list: nv.y + band.y + rows.y + self.y;
+                            changed on => { if (self.on) { fl.reveal(self.in-list, self.height); } }
+                            changed in-list => { if (self.on || self.spotted) { fl.reveal(self.in-list, self.height); } }
+                            label: Tr.t(n.label);
+                            icon: root.nav-icon(n.id, n.icon);
+                            fill-icon: root.nav-fill(n.id);
+                            on: S.query == "" && S.sec == n.id;
+                            faded: S.query != "";
+                            clicked => { S.pick(n.id); }
+                        }
+                    }
+                }
+            }
+            Rectangle { vertical-stretch: 1; }
+        }
+        }
+        // more rows above / below: a soft edge there, and the slim bar on the sidebar's line
+        property <length> hidden: max(0px, col.preferred-height - fl.height);
+        SideFade { y: 0; top: true; more: -fl.content-y; }
+        SideFade { y: fl.height - self.height; more: lbox.hidden > 6px ? max(0px, lbox.hidden + fl.content-y) : 0px; }
+        if lbox.hidden > 6px: SideBar {
+            x: parent.width - 3px;
+            y: 0;
+            height: fl.height;
+            view: fl.height;
+            room: lbox.hidden;
+            pos: -fl.content-y;
+            near: lbox.has-hover;
+            go(p) => { fl.content-y = -p; }
+        }
+    }
+    // Discord: one quiet line with its small logo (29 Nov 2026, was a purple card). Its line runs edge to edge
+    // like the status card's below (the sidebar's 12px padding on both sides, up to the sidebar's own line).
+    if Cm.links && (root.shown || root.fade > 0.01): Rectangle {
+        y: parent.height - 41px;
+        height: 41px;
+        // one screen pixel, like the status card's - 1 px at 115 % is drawn over two
+        Rectangle { x: -12px; y: 0; width: parent.width + 24px - 1px; height: 1phx; background: T.line.transparentize(1 - root.fade); }
+        if root.lit > 0: Rectangle { x: -12px; y: 1phx; width: parent.width + 24px - 1px; height: parent.height - 1phx; background: T.accent.with-alpha(0.22 * root.lit * root.fade); }
+        Rectangle {
+            x: 10px * (1 - root.fade);
+            y: 1px;
+            height: 40px;
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 4px;
+                spacing: 10px;
+                Path {
+                    y: (parent.height - self.height) / 2 + 1px;
+                    width: 16px;
+                    height: 16px;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    fill: (dca.has-hover ? #5865f2 : T.muted.mix(T.text, 1 - root.lit)).transparentize(1 - root.fade);
+                    commands: Ic.discord-logo;
+                }
+                Text {
+                    text: Tr.t("Join the Discord");
+                    font-size: T.fs-s;
+                    color: (dca.has-hover ? T.text : T.muted.mix(T.text, 1 - root.lit)).transparentize(1 - root.fade);
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                Icon {
+                    y: (parent.height - self.height) / 2;
+                    width: 13px;
+                    height: 13px;
+                    commands: "M7 17L17 7M8 7h9v9";
+                    stroke: (dca.has-hover ? T.text : T.dim).transparentize(1 - root.fade);
+                }
+            }
+            dca := TouchArea {
+                enabled: root.shown;
+                mouse-cursor: pointer;
+                clicked => { S.act("discord"); }
+            }
+        }
+    }
+}
+
+export component SettingsPage inherits Rectangle {
+    background: T.bg;
+    // 11 Nov 2026: the background effect behind the Settings content (this page's own background would hide the
+    // window's FxLayer, app.slint) - the same particles, shifted to window coordinates and cut to this page
+    Rectangle {
+        clip: true;
+        FxLayer {
+            x: -root.absolute-position.x;
+            y: -root.absolute-position.y;
+            width: root.width + root.absolute-position.x;
+            height: root.height + root.absolute-position.y;
+        }
+    }
+    TopGlow {
+        width: root.width;
+        height: root.height;
+        top: 68px;
+    }
+    // another Settings page = start at its top (it kept the last page's scroll position)
+    property <string> page-title: S.title;
+    changed page-title => {
+        fl.content-y = 0;
+    }
+    property <bool> lis: S.listening;
+    changed lis => {
+        if (self.lis) {
+            keys.focus();
+        }
+    }
+    callback want-search(); // Ctrl F: the search box is in the sidebar (SettingsNav)
+    public function focus-page() {
+        keys.focus();
+    }
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.modifiers.control && (e.text == "f" || e.text == "F")) {
+                root.want-search();
+                return accept;
+            }
+            if (!S.listening) {
+                return reject;
+            }
+            if (e.text == Key.Escape) {
+                S.cancel-listen();
+                return accept;
+            }
+            S.key(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift, e.modifiers.meta);
+            accept
+        }
+        HorizontalLayout {
+            // ---------- .sbody ----------
+            Rectangle {
+            horizontal-stretch: 1;
+            fl := Flickable {
+                width: parent.width;
+                height: parent.height;
+                content-height: body.preferred-height + 90px;
+                // wheel only: dragging a slider with a hand that isn't quite level moved the whole page
+                interactive: false;
+                // 11 Nov 2026: the column grows with the window (was 820 px), max 1400
+                property <length> w: min(1400px, self.width - 68px);
+                property <bool> wide: self.w >= 1000px;
+                property <length> tw: self.wide ? min(420px, 200px + (self.w - 1000px) * 0.55) : 200px;
+                // a click on an empty spot of the page leaves the search box
+                TouchArea {
+                    width: fl.width;
+                    height: max(fl.height, body.preferred-height + 90px);
+                    clicked => { keys.focus(); }
+                }
+                body := VerticalLayout {
+                    x: (fl.width - fl.w) / 2;
+                    y: 30px;
+                    width: fl.w;
+                    height: self.preferred-height;
+                    spacing: 0;
+                    Text {
+                        text: Tr.t(S.title);
+                        font-size: T.fs-h2;
+                        font-weight: 700 + T.fw;
+                        color: T.text;
+                        font-family: Tr.font;
+                    }
+                    if S.intro != "": Rectangle { height: 4px; }
+                    if S.intro != "": Text {
+                        text: Tr.t(S.intro);
+                        font-size: T.fs-m;
+                        color: T.muted;
+                        wrap: word-wrap;
+                    }
+                    Rectangle { height: 22px; }
+                    // .qhero
+                    if S.hero: Rectangle {
+                        height: 92px;
+                        border-radius: T.r-l;
+                        border-width: 1phx;
+                        border-color: T.accent.with-alpha(0.28);
+                        background: @linear-gradient(135deg, T.accent.with-alpha(0.22) 0%, T.accent.with-alpha(0.04) 60%);
+                        clip: true;
+                        // a faint tiled noise over the fade: without it the few colour steps of so faint a gradient
+                        // showed as diagonal bands across the wide box (7 Dec 2026)
+                        Image {
+                            width: parent.width;
+                            height: parent.height;
+                            source: @image-url("dither.png");
+                            horizontal-tiling: repeat;
+                            vertical-tiling: repeat;
+                        }
+                        HorizontalLayout {
+                            padding-left: 24px;
+                            padding-right: 24px;
+                            spacing: 24px;
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                spacing: 4px;
+                                Text {
+                                    text: Tr.t(S.qbig);
+                                    font-size: T.fs-h1;
+                                    font-weight: 700 + T.fw;
+                                    color: T.text;
+                                }
+                                HorizontalLayout {
+                                    spacing: 7px;
+                                    Rectangle {
+                                        y: (parent.height - self.height) / 2;
+                                        width: 7px;
+                                        height: 7px;
+                                        border-radius: self.height / 2;
+                                        background: #3ddc97;
+                                    }
+                                    Text {
+                                        text: Tr.t(S.qsub);
+                                        font-size: T.fs-s;
+                                        color: T.muted;
+                                        horizontal-stretch: 1;
+                                    }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Text {
+                                    text: Tr.t(S.qmin);
+                                    font-size: T.fs-xl;
+                                    font-weight: 700 + T.fw;
+                                    color: T.text;
+                                    horizontal-alignment: right;
+                                }
+                                Text {
+                                    text: Tr.t("per minute");
+                                    font-size: T.fs-s;
+                                    color: T.muted;
+                                    horizontal-alignment: right;
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Text {
+                                    text: Tr.t(S.qclip);
+                                    font-size: T.fs-xl;
+                                    font-weight: 700 + T.fw;
+                                    color: T.text;
+                                    horizontal-alignment: right;
+                                }
+                                Text {
+                                    text: Tr.t(S.qcliplbl);
+                                    font-size: T.fs-s;
+                                    color: T.muted;
+                                    horizontal-alignment: right;
+                                }
+                            }
+                        }
+                    }
+                    if S.hero: Rectangle { height: 22px; }
+                    // 29 Nov 2026: no boxes - a group = its title (+ its button on the right), a hairline, then the rows
+                    // with hairlines between them. The Quality summary card above stays a card.
+                    for b[bi] in S.boxes: group := VerticalLayout {
+                        HorizontalLayout {
+                            padding-top: b.title == "" ? 0px : bi == 0 && !S.hero ? 4px : 18px;
+                            padding-bottom: b.title == "" ? 0px : 10px;
+                            padding-left: 12px;
+                            if b.title != "": Text {
+                                text: b.title;
+                                font-size: T.fs-xs;
+                                font-weight: 700 + T.fw;
+                                letter-spacing: 1px;
+                                color: T.dim;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            // without an action it is only words (the total on Storage), on the controls' line
+                            if b.btn != "" && b.act == "": Text { text: b.btn; font-size: T.fs-m; font-weight: 600 + T.fw; color: T.text; vertical-alignment: center; }
+                            if b.btn != "" && b.act == "": Rectangle { width: 12px; }
+                            if b.btn != "" && b.act != "": Btn {
+                                text: b.btn;
+                                small: true;
+                                text-size: T.fs-xs;   // Echo: the button inherits the box title's 11 px
+                                clicked => { S.act(b.act); }
+                            }
+                        }
+                        Rectangle { height: 1phx; background: T.line.mix(T.bg, 0.6); }
+                        for r[i] in b.rows: RowView {
+                            r: r;
+                            flat: true;
+                            last: i == b.rows.length - 1;
+                            wide: fl.wide;
+                            tw: fl.tw;
+                        }
+                        Rectangle { height: 16px; }
+                    }
+                    // Echo's #profbody under the account box (lib_profile.slint)
+                    if S.sec == "profile": ProfilePanel { }
+                    if S.sec == "profile": Rectangle { height: 16px; }
+                    if S.note != "": Text {
+                        text: Tr.t(S.note);
+                        font-size: T.fs-s;
+                        color: T.dim;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            }
+        }
+    }
+    // Echo Profile: Discard / Save while something isn't saved (lib_profile.slint)
+    if S.sec == "profile": ProfileBar { }
+    // a person's page over it (src/lib_profile.rs, mod page)
+    if Pg.open && S.sec == "profile": PageView { width: 100%; height: 100%; }
+    // "Press keys…" - clicking anywhere else cancels (Echo); the wheel still scrolls under it
+    if S.listening: TouchArea {
+        clicked => { S.cancel-listen(); }
+    }
+    // colour picker (click outside closes)
+    if Cp.open: TouchArea {
+        clicked => { Cp.open = false; }
+    }
+    if Cp.open: ColorPop {
+        x: min(root.width - self.width - 12px, max(12px, Cp.px - root.absolute-position.x));
+        y: min(root.height - self.height - 12px, max(12px, Cp.py - root.absolute-position.y));
+    }
+}

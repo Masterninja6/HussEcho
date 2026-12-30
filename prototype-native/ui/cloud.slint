@@ -1,0 +1,358 @@
+// Echo's cloud menu (Copy share link + "Expires" chips, Upload / Free up space / Download /
+// Delete from the cloud / Stop sharing). Rust: src/cloud.rs. The Storage window is in space.slint.
+import { T, MenuIn, Closing, Btn, Ic, Icon, IconBtn, MenuRow, SlantTicks, HoverC } from "theme.slint";
+import { Tr } from "i18n.slint"; // app languages (src/i18n.rs)
+import { EdgeLight } from "edgelight.slint"; // the soft light on a menu's top edge
+import { SegBox, SegPart } from "segs.slint";
+import { Over } from "over.slint";
+
+export struct CmItem {
+    label: string,
+    value: string,
+    kind: string,   // "main" (bold) / "warn" (red) / ""
+    right: string,  // on the right of the row ("571.7 MB" next to Free up space)
+}
+
+export global Cm {
+    // HussEcho (28 Dec 2026): share links and what else is the original's = never; the cloud buttons only with a cloud of one's own
+    in property <bool> links;
+    in property <bool> here;
+    in-out property <bool> open;
+    in property <string> title;
+    // the clip on top of the menu: its picture and where it stands ("Backed up · shared, 3 views")
+    in property <image> thumb;
+    in property <bool> has-thumb;
+    in property <string> status;
+    in property <bool> status-link;  // a link icon in front of the status (the Share menu) instead of a cloud
+    in property <[CmItem]> items;
+    in property <int> post;        // Community is on: 1 = a button that posts this clip, 2 = it's on the page (its words can be changed)
+    in property <bool> chips;      // the "Expires" row under Copy share link
+    in-out property <int> def-days; // the lifetime highlighted: the link's own, else the default (Settings > Cloud)
+    in property <bool> has-link;    // the clip has a share link (a lifetime pick changes it; without one it only chooses)
+    callback pick(string);
+    // where the menu opened without a button click goes - under the hovered card's cloud button
+    // (Echo's cloudMenu(anchor): left edge, 4 px below). ax < 0 = centred.
+    in-out property <length> ax: -1px;
+    in-out property <length> ay;
+    in-out property <length> atop;   // the button's top (the menu goes above it when there's no room below)
+}
+
+//Echo's #megarow in Settings > Cloud - the login fields of the cloud being added, inline
+// (it was one dialog per field). Rust: cloud.rs open_form / Login callbacks; settings.slint draws the row.
+export struct LoginField {
+    key: string,    // user / pass / code / url / host / port / path / bucket / pick
+    ph: string,     // placeholder (button: its text)
+    kind: string,   // "" text, "password", "button"
+    w: length,
+    value: string,
+}
+
+export global Login {
+    in property <[LoginField]> fields;
+    in-out property <bool> want-focus;   // the first field takes the keys once (set when the form opens)
+    callback edited(string, string);
+    callback go();
+    callback pick();
+}
+
+// a row under the line: an icon, the words, and maybe a size on the right
+component Row inherits Rectangle {
+    in property <CmItem> it;
+    callback clicked;
+    height: 34px;
+    border-radius: T.r-m;
+    property <color> ink: root.it.kind == "warn" ? T.bad : T.text;
+    HoverC { on: ta.has-hover; border-radius: parent.border-radius; }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 9px;
+        Icon {
+            y: (parent.height - 15px) / 2;
+            width: 15px;
+            height: 15px;
+            commands: root.it.value == "free" ? Ic.tidy
+                : root.it.value == "community" ? Ic.globe
+                : root.it.value == "unshare" ? Ic.x
+                : root.it.value == "delete" ? Ic.del
+                : root.it.value == "upload" ? "M12 20V9 M7 14l5-5 5 5 M5 4h14"
+                : root.it.value == "download" ? "M12 4v11 M7 10l5 5 5-5 M5 20h14"
+                : Ic.cloud;
+            stroke: root.it.kind == "warn" ? T.bad : T.muted;
+        }
+        Text {
+            text: Tr.t(root.it.label);
+            font-size: T.fs-m;
+            font-weight: root.it.kind == "main" ? 600 + T.fw : 400 + T.fw;
+            color: root.ink;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        if root.it.right != "": Text {
+            text: root.it.right;
+            font-size: T.fs-s;
+            color: T.dim;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// one part of a choice row (Expires, the Copy menu); the picked one: a soft accent tint (a raised box in the menu's own colour looked like a hole); segs.slint
+export component Seg inherits SegPart {
+    in property <string> text;
+    callback clicked;
+    height: 28px;
+    min-width: t.preferred-width + 12px;
+    horizontal-stretch: 1;
+    hover: ta.has-hover;
+    t := Text {
+        text: root.text;
+        font-size: T.fs-s;
+        font-weight: (root.on ? 600 : 400) + T.fw;
+        color: root.on || ta.has-hover ? T.text : T.muted;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// The menu itself. 9 Nov 2026: a small drop-down under the cloud / Share button like the Copy menu (each
+// button has its own PopupWindow with this inside - a click outside only closes it, Slint doesn't pass it on).
+// The clip on top (picture, name, where it stands), the link as a real button, the expiry as one switch, then the
+// rest under a line. The Share menu is the same without the rows under the line.
+// done() = the button's popup closes before the pick runs.
+export component CloudMenuBody inherits MenuIn {
+    callback done();
+    width: 310px;
+    height: col.preferred-height;
+    background: T.panel;
+    border-radius: T.r-l;
+    border-width: 1phx;
+    border-color: T.line;
+    drop-shadow-blur: 40px;
+    drop-shadow-offset-y: 14px;
+    drop-shadow-color: #000000aa;
+    EdgeLight { radius: parent.border-radius; panel: T.panel; accent: T.accent; }
+    TouchArea { }
+    col := VerticalLayout {
+        padding: 6px;
+        spacing: 0px;
+        // the clip
+        HorizontalLayout {
+            padding-left: 6px;
+            padding-right: 6px;
+            padding-top: 6px;
+            padding-bottom: 10px;
+            spacing: 10px;
+            Rectangle {
+                width: 64px;
+                height: 36px;
+                border-radius: T.r-s;
+                background: #0a0a0c;
+                clip: true;
+                if Cm.has-thumb: Image {
+                    width: 100%;
+                    height: 100%;
+                    source: Cm.thumb;
+                    image-fit: cover;
+                }
+                Rectangle {
+                    border-radius: T.r-s;
+                    border-width: 1phx;
+                    border-color: T.line;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: Tr.t(Cm.title);
+                    font-size: T.fs-m;
+                    font-weight: 600 + T.fw;
+                    color: T.text;
+                    overflow: elide;
+                }
+                if Cm.status != "": HorizontalLayout {
+                    spacing: 5px;
+                    Icon {
+                        y: (parent.height - 12px) / 2;
+                        width: 12px;
+                        height: 12px;
+                        commands: Cm.status-link ? Ic.link : Ic.cloud;
+                        stroke: T.dim;
+                    }
+                    Text {
+                        text: Tr.t(Cm.status);
+                        font-size: T.fs-xs;
+                        color: T.dim;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+        }
+        // Copy share link (or "Set up the cloud first…"): the theme's gradient, a little softer until you point at it
+        for it[i] in Cm.items: Rectangle {
+            visible: i == 0;
+            height: i == 0 ? 36px : 0px;
+            HorizontalLayout {
+                padding-left: 4px;
+                padding-right: 4px;
+                Rectangle {
+                    border-radius: T.r-m;
+                    background: @linear-gradient(135deg, T.g0.mix(T.panel, 0.8) 0%, T.g1.mix(T.panel, 0.8) 55%, T.g2.mix(T.panel, 0.8) 100%);
+                    drop-shadow-blur: 12px;
+                    drop-shadow-offset-y: 4px;
+                    drop-shadow-color: T.accent.with-alpha(0.18);
+                    Rectangle {
+                        border-radius: T.r-m;
+                        background: T.grad;
+                        opacity: lta.has-hover ? 1 : 0;
+                        animate opacity { duration: T.fade; enabled: T.motion; }
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 8px;
+                        Icon {
+                            y: (parent.height - 15px) / 2;
+                            width: 15px;
+                            height: 15px;
+                            commands: Ic.link;
+                            stroke: T.on-accent;
+                        }
+                        Text {
+                            text: Tr.t(it.label);
+                            font-size: T.fs-m;
+                            font-weight: 600 + T.fw;
+                            color: T.on-accent;
+                            vertical-alignment: center;
+                        }
+                    }
+                    lta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.done(); Cm.pick(it.value); }
+                    }
+                }
+            }
+        }
+        chips := HorizontalLayout {
+            visible: Cm.chips;
+            height: Cm.chips ? 38px : 0px;
+            padding-left: 8px;
+            padding-right: 4px;
+            padding-top: 8px;
+            spacing: 8px;
+            Text {
+                text: Tr.t("Expires");
+                font-size: T.fs-xs;
+                color: T.dim;
+                vertical-alignment: center;
+            }
+            SegBox {
+                horizontal-stretch: 1;
+                Seg { text: Tr.t("Never"); on: Cm.def-days == 0; clicked => { if (Cm.has-link) { root.done(); Cm.pick("link:0"); } else { Cm.def-days = 0; } } }
+                Seg { text: Tr.t("1 day"); on: Cm.def-days == 1; clicked => { if (Cm.has-link) { root.done(); Cm.pick("link:1"); } else { Cm.def-days = 1; } } }
+                Seg { text: Tr.t("7 days"); on: Cm.def-days == 7; clicked => { if (Cm.has-link) { root.done(); Cm.pick("link:7"); } else { Cm.def-days = 7; } } }
+                Seg { text: Tr.t("30 days"); on: Cm.def-days == 30; clicked => { if (Cm.has-link) { root.done(); Cm.pick("link:30"); } else { Cm.def-days = 30; } } }
+            }
+        }
+        // Post to Community: as big as the link's button, without its colour, so the link stays the main thing
+        if Cm.post > 0: VerticalLayout {
+            padding: 4px;
+            padding-top: 10px;
+            Rectangle {
+                height: 36px;
+                border-radius: T.r-m;
+                border-width: 1phx;
+                border-color: T.text.with-alpha(pta.has-hover ? 0.16 : 0.09);
+                background: T.text.with-alpha(pta.pressed ? 0.12 : pta.has-hover ? 0.09 : 0.05);
+                animate background, border-color { duration: T.fade; enabled: T.motion; }
+                accessible-role: button;
+                accessible-label: pt.text;
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    Icon {
+                        y: (parent.height - 16px) / 2;
+                        width: 16px;
+                        height: 16px;
+                        commands: Cm.post == 2 ? Ic.edit : Ic.people;
+                        stroke: T.text;
+                    }
+                    pt := Text {
+                        text: Cm.post == 2 ? Tr.t("Edit your post") : Tr.t("Post to Community");
+                        font-size: T.fs-m;
+                        font-weight: 600 + T.fw;
+                        color: T.text;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+                pta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.done(); Cm.pick("post"); }
+                }
+            }
+        }
+        if Cm.items.length > 1: VerticalLayout {
+            padding-top: 8px;
+            padding-bottom: 4px;
+            Rectangle {
+                height: 1phx;
+                background: T.line;
+            }
+        }
+        for it[i] in Cm.items: Row {
+            visible: i > 0;
+            height: i > 0 ? 34px : 0px;
+            it: it;
+            clicked => { root.done(); Cm.pick(it.value); }
+        }
+    }
+}
+
+// Menu opened without a button (L key, Home "Share a link", ...): centred, no darkened screen. The transparent
+// layer takes clicks outside so they only close the menu.
+export component CloudMenuLayer inherits Rectangle {
+    visible: Cm.open;
+    // the keys go to the menu while it's open (Esc closes it; Del / E / F no longer reach the clip
+    // behind); afterwards back to the page
+    callback closed();
+    changed visible => {
+        if (self.visible) {
+            fs.focus();
+        } else {
+            Cm.ax = -1px;
+            root.closed();
+        }
+    }
+    TouchArea {
+        clicked => { Cm.open = false; }
+        scroll-event(e) => { accept }
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                Cm.open = false;
+            }
+            accept
+        }
+    }
+    Closing { open: Cm.open; }
+    body := CloudMenuBody {
+        x: Cm.ax < 0 ? (root.width - self.width) / 2 : max(8px, min(Cm.ax, root.width - self.width - 8px));
+        shown: Cm.open;
+        y: self.dy + (Cm.ax < 0 ? (root.height - self.height) / 2
+            : Cm.ay + self.height <= root.height - 8px ? Cm.ay : max(8px, Cm.atop - self.height - 4px));
+    }
+}

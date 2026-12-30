@@ -1,0 +1,176 @@
+// A look at a clip on the Editor page: the mouse rests on a card, and the card's picture grows into a small window that plays the clip
+// without sound: only the video with a thin border. It stays while the mouse is on it, the line at its bottom jumps through the clip, a click
+// does what a click on the card does, and the wheel closes it and scrolls the page. Played by src/hover_vid.rs `peek`.
+import { T } from "theme.slint";
+import { EdLib } from "ed_clips.slint";
+
+export global EdPeek {
+    in-out property <bool> open;
+    in property <bool> has;             // there is a picture of the playing clip
+    in property <image> frame;
+    in-out property <bool> tick;        // flips with each new picture in the same texture
+    in property <float> at;             // where it stands, 0 to 1
+    callback play(int, bool, length) -> bool; // the clip's place on the page, is it an edit, how wide the window gets. false = not now
+    callback seek(float, bool);         // true = still dragging
+    callback stop();
+}
+
+export component Peek inherits Rectangle {
+    in property <length> foot: 14px;    // room it leaves at the bottom
+    out property <int> due-clip: -1;    // the card with this number says where it is (`show`)
+    out property <int> due-edit: -1;
+    callback picked(int, bool);
+    callback wheel(length);
+    property <int> i: -1;
+    property <bool> edit;
+    property <bool> on-card;
+    property <bool> stir;               // the mouse moved on the window just now
+    property <EdLib> card;
+    property <length> x0;
+    property <length> y0;
+    property <length> w0: 240px;
+    property <length> w1: min(max(root.w0 * 1.9, 460px), 640px, root.width - 64px, (root.height - root.foot - 14px) * 16 / 9);
+    property <length> h1: root.w1 * 9 / 16;
+    property <length> x1: clamp(root.x0 + (root.w0 - root.w1) / 2, 28px, max(28px, root.width - 36px - root.w1));
+    property <length> y1: clamp(root.y0 + (root.w0 * 9 / 16 - root.h1) / 2, 14px, max(14px, root.height - root.foot - root.h1));
+
+    public function enter(i: int, edit: bool) {
+        self.due-clip = -1;
+        self.due-edit = -1;
+        if (EdPeek.open && self.i == i && self.edit == edit) {
+            self.on-card = true;
+        } else if (!EdPeek.open) {
+            self.i = i;
+            self.edit = edit;
+            self.on-card = true;
+            rest.start();
+            rest.restart(); // alone it does nothing on one that stands still
+        }
+    }
+    public function leave(i: int, edit: bool) {
+        if (self.i == i && self.edit == edit) {
+            self.on-card = false;
+        }
+    }
+    // the page moved under the mouse
+    public function moved() {
+        if (EdPeek.open) { self.shut(); }
+        if (rest.running) { rest.restart(); }
+    }
+    public function show(card: EdLib, x: length, y: length, w: length) {
+        self.due-clip = -1;
+        self.due-edit = -1;
+        self.card = card;
+        self.x0 = x - self.absolute-position.x;
+        self.y0 = y - self.absolute-position.y;
+        self.w0 = w;
+        if (EdPeek.play(self.i, self.edit, self.w1)) {
+            self.stir = false;
+            EdPeek.open = true;
+        }
+    }
+    public function shut() {
+        EdPeek.open = false;
+        self.on-card = false;
+    }
+
+    rest := Timer {
+        interval: 1s;
+        running: false;
+        triggered => {
+            self.stop();
+            if (root.on-card && !EdPeek.open) {
+                if (root.edit) { root.due-edit = root.i; } else { root.due-clip = root.i; }
+            }
+        }
+    }
+    // the mouse goes from the card onto the window that grew over it: a moment without either is not leaving
+    Timer {
+        interval: 140ms;
+        running: EdPeek.open && !root.on-card && !wa.has-hover && !la.has-hover && !la.pressed;
+        triggered => { root.shut(); }
+    }
+
+    calm := Timer { interval: 1.4s; running: false; triggered => { self.stop(); root.stir = false; } }
+
+    win := Rectangle {
+        property <float> t: EdPeek.open ? 1 : 0;
+        animate t { duration: EdPeek.open ? 300ms : 170ms; easing: cubic-bezier(0.2, 0.85, 0.25, 1); enabled: T.motion; }
+        property <bool> gone: !EdPeek.open && self.t < 0.001;
+        changed gone => { if (self.gone) { EdPeek.stop(); } }
+        visible: !self.gone;
+        x: root.x0 + (root.x1 - root.x0) * self.t;
+        y: root.y0 + (root.y1 - root.y0) * self.t;
+        width: root.w0 + (root.w1 - root.w0) * self.t;
+        height: self.width * 9 / 16;
+        border-radius: T.r-m;
+        background: #000000;
+        drop-shadow-blur: 36px * self.t;
+        drop-shadow-offset-y: 10px * self.t;
+        drop-shadow-color: T.panel.to-hsv().value > 0.6 ? #00000050 : #000000cc;
+        wa := TouchArea {
+            mouse-cursor: pointer;
+            enabled: EdPeek.open;
+            changed mouse-x => { if (self.has-hover) { root.stir = true; calm.start(); calm.restart(); } }
+            clicked => {
+                root.shut();
+                root.picked(root.i, root.edit);
+            }
+            scroll-event(e) => {
+                root.shut();
+                root.wheel(e.delta-y);
+                return accept;
+            }
+        }
+        Rectangle {
+            border-radius: T.r-m;
+            clip: true;
+            if root.card.has-pic: Image { width: 100%; height: 100%; source: root.card.pic; image-fit: cover; }
+        }
+        // its corners are round already
+        if EdPeek.has: Image {
+            width: parent.width - (EdPeek.tick ? 0px : 0.01px);
+            height: 100%;
+            source: EdPeek.frame;
+            image-fit: cover;
+            opacity: 0;
+            init => { self.opacity = 1; }
+            animate opacity { duration: 160ms; enabled: T.motion; }
+        }
+        // the line comes with the first move of the mouse and goes again when it rests: the video alone otherwise
+        line := Rectangle {
+            property <float> at: la.pressed ? clamp(la.mouse-x / la.width, 0, 1) : EdPeek.at;
+            property <bool> big: la.has-hover || la.pressed;
+            x: 14px;
+            y: parent.height - 16px - self.height / 2;
+            width: parent.width - 28px;
+            height: self.big ? 6px : 4px;
+            animate height { duration: 120ms; enabled: T.motion; }
+            opacity: EdPeek.open && EdPeek.has && (root.stir || self.big) ? 1 : 0;
+            animate opacity { duration: 180ms; enabled: T.motion; }
+            border-radius: self.height / 2;
+            background: #00000080;
+            Rectangle { border-radius: self.height / 2; background: #ffffff60; }
+            Rectangle { x: 0; width: parent.width * line.at; border-radius: self.height / 2; background: #ffffff; }
+        }
+        la := TouchArea {
+            x: 14px;
+            y: parent.height - 29px;
+            width: parent.width - 28px;
+            height: 26px;
+            mouse-cursor: pointer;
+            enabled: EdPeek.open;
+            moved => { if (self.pressed) { EdPeek.seek(line.at, true); } }
+            pointer-event(e) => {
+                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) { EdPeek.seek(clamp(self.mouse-x / self.width, 0, 1), true); }
+                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) { EdPeek.seek(clamp(self.mouse-x / self.width, 0, 1), false); }
+            }
+            scroll-event(e) => {
+                root.shut();
+                root.wheel(e.delta-y);
+                return accept;
+            }
+        }
+        Rectangle { border-radius: T.r-m; border-width: 1phx; border-color: T.panel.to-hsv().value > 0.6 ? #00000050 : #ffffff48; }
+    }
+}

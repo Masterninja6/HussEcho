@@ -1,0 +1,209 @@
+// The menu under the recording status in the title bar: Game or Desktop, and the monitors to record, on a map like the one in
+// Windows' display settings with a live picture in each box (screens.rs).
+import { T, MenuIn, HoverC } from "theme.slint";
+import { EdgeLight } from "edgelight.slint";
+import { Tr } from "i18n.slint";
+import { MonBox, MonMap, Mons } from "mons.slint";
+import { PageRow } from "micmenu.slint";
+
+// one monitor's quality; own-* = picked for it alone, not the main one's
+export struct MonSet { num: string, model: string, main: bool, on: bool, res: string, fps: string, mbps: string, own-res: bool, own-fps: bool, own-mbps: bool }
+export struct SetOpt { id: string, label: string, on: bool }
+
+export global Scr {
+    in-out property <[MonBox]> boxes;
+    in-out property <float> used-h;
+    in-out property <bool> game;        // while a game is open: its window only
+    callback look(bool);                // the menu is open (true = just now): new pictures
+    callback tick(int);
+    callback renumber(int);
+    callback set-game(bool);
+    callback restart();
+    // quality for each monitor: a click on a value shows its choices under the rows
+    in-out property <[MonSet]> sets;
+    in-out property <int> main-num;
+    in-out property <int> open: -1;
+    in-out property <string> what;      // "res" / "fps" / "mbps"
+    in-out property <[SetOpt]> opts;
+    callback edit(int, string);
+    callback choose(string);
+}
+
+component Val inherits Rectangle {
+    in property <string> text;
+    in property <bool> own;
+    in property <bool> open;
+    in property <bool> enabled;
+    callback clicked;
+    height: 28px;
+    border-radius: T.r-s;
+    border-width: 1phx;
+    border-color: root.open ? T.accent : T.line;
+    background: root.open ? T.accent.with-alpha(0.2) : T.text.with-alpha(ta.has-hover && root.enabled ? 0.1 : 0.04);
+    ta := TouchArea { enabled: root.enabled; mouse-cursor: root.enabled ? pointer : default; clicked => { root.clicked(); } }
+    Text {
+        text: root.text;
+        font-size: T.fs-s;
+        color: root.own || root.open ? T.text : T.muted;
+        font-weight: (root.own ? 600 : 400) + T.fw;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component Choice inherits Rectangle {
+    in property <SetOpt> o;
+    callback clicked;
+    width: ct.preferred-width + 20px;
+    height: 28px;
+    border-radius: T.r-s;
+    background: root.o.on ? T.accent : T.text.with-alpha(ca.has-hover ? 0.12 : 0.06);
+    ca := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    ct := Text { text: Tr.t(root.o.label); font-size: T.fs-s; font-weight: 600 + T.fw; color: root.o.on ? T.on-accent : T.text; vertical-alignment: center; horizontal-alignment: center; }
+}
+
+component SetRow inherits HorizontalLayout {
+    in property <MonSet> s;
+    in property <int> i;
+    height: 28px;
+    spacing: 5px;
+    opacity: root.s.on ? 1 : 0.4;
+    Rectangle {
+        width: 22px;
+        Rectangle {
+            y: 3px;
+            width: 22px;
+            height: 22px;
+            border-radius: 11px;
+            background: root.s.main ? T.accent : T.text.with-alpha(0.1);
+            Text { text: root.s.num; font-size: T.fs-s; font-weight: 700 + T.fw; color: root.s.main ? T.on-accent : T.text; horizontal-alignment: center; vertical-alignment: center; }
+        }
+    }
+    Text { text: root.s.model; font-size: T.fs-s; color: T.muted; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; min-width: 20px; }
+    Val { width: 62px; text: Tr.t(root.s.res); own: root.s.own-res || root.s.main; enabled: root.s.on; open: Scr.open == root.i && Scr.what == "res"; clicked => { Scr.edit(root.i, "res"); } }
+    Val { width: 66px; text: root.s.fps; own: root.s.own-fps || root.s.main; enabled: root.s.on; open: Scr.open == root.i && Scr.what == "fps"; clicked => { Scr.edit(root.i, "fps"); } }
+    Val { width: 74px; text: root.s.mbps; own: root.s.own-mbps || root.s.main; enabled: root.s.on; open: Scr.open == root.i && Scr.what == "mbps"; clicked => { Scr.edit(root.i, "mbps"); } }
+}
+
+component Tab inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked;
+    height: 32px;
+    horizontal-stretch: 1;
+    border-radius: T.r-s;
+    background: root.on ? T.accent : transparent;
+    HoverC { on: ta.has-hover && !root.on; border-radius: parent.border-radius; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    Text {
+        text: root.text;
+        font-size: T.fs-m;
+        font-weight: 600 + T.fw;
+        color: root.on ? T.on-accent : T.muted;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component ScreensMenu inherits MenuIn {
+    callback rec-settings;
+    callback done;
+    // how much height the window has for it: a low window leaves out the two hints and makes the map smaller, so the
+    // rows at the bottom stay in the window
+    in property <length> room: 2000px;
+    property <length> map-full: Scr.used-h * 360px / Mons.map-w;
+    property <length> over: 408px + root.map-full + (Scr.sets.length - 3) * 34px - root.room;
+    property <bool> low: root.over > 0px;
+    width: 380px;
+    height: vl.preferred-height;
+    background: T.panel;
+    border-radius: T.r-m;
+    border-width: 1phx;
+    border-color: T.line;
+    drop-shadow-blur: 40px;
+    drop-shadow-offset-y: 14px;
+    drop-shadow-color: #000000bb;
+    init => { Scr.look(true); }
+    // only there while the menu is open
+    Timer { interval: 1s; running: true; triggered => { Scr.look(false); } }
+    EdgeLight { radius: T.r-m; panel: T.panel; accent: T.accent; }
+    TouchArea { }
+    vl := VerticalLayout {
+        padding: 10px;
+        spacing: 10px;
+        Rectangle {
+            height: 38px;
+            border-radius: T.r-s + 3px;
+            background: T.text.with-alpha(0.06);
+            HorizontalLayout {
+                padding: 3px;
+                spacing: 3px;
+                Tab { text: Tr.t("Game"); on: Scr.game; clicked => { Scr.set-game(true); } }
+                Tab { text: Tr.t("Desktop"); on: !Scr.game; clicked => { Scr.set-game(false); } }
+            }
+        }
+        if !root.low: Text {
+            text: Tr.t(Scr.game
+                ? "Your game's monitor shows only the game's own window. The other ticked monitors are recorded too."
+                : "Everything on the ticked monitors is recorded, all at the same time.");
+            font-size: T.fs-s;
+            color: T.muted;
+            wrap: word-wrap;
+        }
+        Rectangle {
+            height: mm.height;
+            mm := MonMap {
+                width: root.low ? 360px * clamp((root.map-full - root.over + 62px) / root.map-full, 0.45, 1) : 360px;
+                boxes: Scr.boxes;
+                used-h: Scr.used-h;
+                tick-only: true;
+                picked(i, add) => { Scr.tick(i); }
+                renumber(i) => { Scr.renumber(i); }
+            }
+        }
+        if !root.low: Text {
+            text: Tr.t("Click a monitor to record it or not. Right-click to change its number.");
+            font-size: T.fs-xs;
+            color: T.dim;
+            wrap: word-wrap;
+        }
+        Rectangle { height: 1phx; background: T.line; }
+        VerticalLayout {
+            spacing: 6px;
+            Text { text: Tr.t("Quality"); font-size: T.fs-s; font-weight: 600 + T.fw; color: T.text; }
+            for s[i] in Scr.sets: SetRow { s: s; i: i; }
+            // always as high, so the menu keeps its size while a value is picked
+            Rectangle {
+                height: 34px;
+                if Scr.open < 0: Text {
+                    width: 100%;
+                    text: Tr.t(Scr.game ? "Click a value to change it. Your game always gets the marked monitor's quality." : "Click a value to change it. The others go with the marked monitor until you do.");
+                    font-size: T.fs-xs;
+                    color: T.dim;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                }
+                if Scr.open >= 0: HorizontalLayout {
+                    y: 3px;
+                    x: 0;
+                    height: 28px;
+                    width: self.preferred-width;
+                    spacing: 5px;
+                    for o in Scr.opts: Choice { o: o; clicked => { Scr.choose(o.id); } }
+                }
+            }
+        }
+        Rectangle { height: 1phx; background: T.line; }
+        VerticalLayout {
+            spacing: 4px;
+            PageRow { text: Tr.t("Recording settings…"); clicked => { root.rec-settings(); } }
+            Rectangle {
+                height: 30px;
+                border-radius: T.r-s;
+                HoverC { on: rs.has-hover; border-radius: parent.border-radius; }
+                rs := TouchArea { mouse-cursor: pointer; clicked => { Scr.restart(); root.done(); } }
+                Text { x: 10px; text: Tr.t("Restart recorder"); font-size: T.fs-s; color: T.muted; vertical-alignment: center; }
+            }
+        }
+    }
+}

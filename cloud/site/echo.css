@@ -1,0 +1,969 @@
+/* echoclip.link homepage (redesign 11 Nov 2026): page CSS on top of the taste-skill kit (assets/system.css ...).
+   Only what the kit lacks: the dealt palette + Echo's accent themes, the logo tile, the theme picker, the in-page
+   app preview (site.js drives it), the small Echo UI pieces inside cards, and one --p-h per card group. */
+
+/* ---------------------------------------------------------------- palette (start.mjs: black-crimson, host; instrument failed hero-lines at 390) */
+:root {
+  --p-bg: #0a0a0a; --p-surface: #151515; --p-ink: #efefef; --p-muted: #8c8c8c;
+  --p-accent: #b11226; --p-accent-ink: #ffffff; --p-action: #b11226; --p-action-ink: #ffffff;
+  --p-inv-bg: #efefef; --p-inv-surface: #dcdcdc; --p-inv-ink: #0a0a0a; --p-inv-muted: #565656;
+  --p-inv-accent: #b11226; --p-inv-accent-ink: #ffffff; --p-inv-action: #b11226; --p-inv-action-ink: #ffffff;
+  --font-display: "Host Grotesk", system-ui, sans-serif;
+  --font-text: "Host Grotesk", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --display-weight: 500;
+  --display-tracking: -0.035em;
+  --display-tracking-xl: -0.04em;
+}
+/* Echo's own violet, the colour of the app and its icon. The theme picker (site.js) swaps the accent; --accent-rgb feeds
+   the hero's particles. */
+:root { --p-accent: #7c5cff; --p-action: #6a4cf5; --p-inv-accent: #7c5cff; --p-inv-action: #6a4cf5; --ec-link: #a996ff; --accent-rgb: 124,92,255; }
+:root[data-theme="ocean"]   { --p-accent: #2fa8e0; --p-action: #2fa8e0; --p-action-ink: #0a0a0a; --p-accent-ink: #0a0a0a; --ec-link: #7cc9f0; --accent-rgb: 47,168,224; }
+:root[data-theme="ember"]   { --p-accent: #f07a1a; --p-action: #f07a1a; --p-action-ink: #0a0a0a; --p-accent-ink: #0a0a0a; --ec-link: #ffa154; --accent-rgb: 240,122,26; }
+:root[data-theme="emerald"] { --p-accent: #2fbf86; --p-action: #2fbf86; --p-action-ink: #0a0a0a; --p-accent-ink: #0a0a0a; --ec-link: #6fd9ab; --accent-rgb: 47,191,134; }
+:root[data-theme="crimson"] { --p-accent: #d0505a; --p-action: #d0505a; --ec-link: #e8838a; --accent-rgb: 208,80,90; }
+:root[data-theme="rose"]    { --p-accent: #e0609e; --p-action: #e0609e; --p-action-ink: #0a0a0a; --p-accent-ink: #0a0a0a; --ec-link: #f29ac4; --accent-rgb: 224,96,158; }
+:root[data-theme="slate"]   { --p-accent: #8a96a8; --p-action: #8a96a8; --p-action-ink: #0a0a0a; --p-accent-ink: #0a0a0a; --ec-link: #c3ccd8; --accent-rgb: 138,150,168; }
+:root[data-theme] { --p-inv-accent: var(--p-accent); --p-inv-action: var(--p-action); }
+
+/* ---------------------------------------------------------------- Echo's logo, the fox: the box is its tile, the drawing (assets/icons/shapes.py)
+   stands in the page. Both take the theme's colours, worked out the same way as in Echo (foxmark.rs); violet stands in the drawing itself. */
+:root[data-theme="ocean"]    { --fx-x: #53c5f1; --fx-y: #2c86d3; --fx-b: #aee4f8; --fx-t: #97dcf6; --fx-d: #489ce4; --fx-e: #0d283f; --fx-g: #13395a; --fx-w: #2a81ca; --fx-v: #246daa; }
+:root[data-theme="ember"]    { --fx-x: #ffa55b; --fx-y: #e27318; --fx-b: #ffd5b2; --fx-t: #ffc89c; --fx-d: #f28a35; --fx-e: #432207; --fx-g: #60310a; --fx-w: #d86e17; --fx-v: #b65d14; }
+:root[data-theme="emerald"]  { --fx-x: #6fcea5; --fx-y: #2aa876; --fx-b: #bce8d5; --fx-t: #a8e1c8; --fx-d: #46bc8d; --fx-e: #0d3223; --fx-g: #124832; --fx-w: #29a171; --fx-v: #228860; }
+:root[data-theme="crimson"]  { --fx-x: #d97079; --fx-y: #c44b55; --fx-b: #edbcc0; --fx-t: #e8a9ae; --fx-d: #d6656e; --fx-e: #3a1619; --fx-g: #532024; --fx-w: #bb4851; --fx-v: #9e3d44; }
+:root[data-theme="rose"]     { --fx-x: #f39ec6; --fx-y: #d35a95; --fx-b: #f9d2e4; --fx-t: #f7c4dd; --fx-d: #e473aa; --fx-e: #3f1b2c; --fx-g: #5a263f; --fx-w: #ca568e; --fx-v: #aa4978; }
+:root[data-theme="slate"]    { --fx-x: #b5bdc8; --fx-y: #828d9e; --fx-b: #dce0e5; --fx-t: #d2d7de; --fx-d: #98a3b2; --fx-e: #272a2f; --fx-g: #373c43; --fx-w: #7c8797; --fx-v: #697280; }
+.ec-logo { width: 30px; height: 30px; border-radius: 10px; background: linear-gradient(149deg, var(--fx-x, #9072ff) 7%, var(--fx-y, #6447e6) 93%); display: inline-grid; flex: none; overflow: hidden; }
+.ec-logo svg, .app .ec-logo svg { width: 100%; height: 100%; stroke: none; }
+.nav__logo .ec-logo { width: 38px; height: 38px; box-shadow: 0 6px 22px rgba(var(--accent-rgb), .33); }
+@media (max-width: 639px) { .nav__logo .ec-logo { width: 32px; height: 32px; } }
+
+/* ---------------------------------------------------------------- theme picker (site.js fills #themes) */
+.nav__actions { position: relative; }
+.themebtn { width: 44px; height: 44px; border-radius: var(--r-btn); border: 1px solid var(--line-strong); background: transparent; color: var(--muted); display: grid; place-items: center; cursor: pointer; }
+.themebtn:hover { color: var(--ink); }
+.themebtn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.themepick { position: relative; display: flex; }
+.themes { position: absolute; right: 0; top: calc(100% + 12px); z-index: 60; width: 200px; display: grid; gap: 2px; padding: 6px; background: color-mix(in srgb, var(--p-surface) 72%, transparent); -webkit-backdrop-filter: blur(20px) saturate(1.3); backdrop-filter: blur(20px) saturate(1.3); border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: 0 18px 50px #0008; }
+.themes[hidden] { display: none; }
+/* the language button: a globe + the language's short code, its list drops down like the theme list */
+.langpick { position: relative; }
+.langbtn { height: 40px; display: flex; align-items: center; gap: 6px; padding: 0 10px; border: 0; border-radius: var(--r-btn); background: transparent; color: var(--muted); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; }
+.langbtn:hover, .langbtn[aria-expanded="true"] { color: var(--ink); }
+.langbtn svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+/* the capitals of "EN" sat a pixel above the globe's middle (21 Dec 2026) */
+.langbtn span { transform: translateY(1px); }
+.langpop { position: absolute; right: 0; top: calc(100% + 12px); z-index: 60; width: max-content; max-width: calc(100vw - 32px); max-height: calc(100vh - 110px); overflow: hidden auto; scrollbar-width: thin; scrollbar-color: color-mix(in oklab, var(--ink) 25%, transparent) transparent; display: grid; grid-template-columns: repeat(3, 196px); gap: 6px; padding: 10px; background: color-mix(in srgb, var(--p-surface) 92%, transparent); -webkit-backdrop-filter: blur(20px) saturate(1.3); backdrop-filter: blur(20px) saturate(1.3); border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: 0 18px 50px #0008; }
+.langpop[hidden] { display: none; }
+.langpop a { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 12px; border: 1px solid transparent; border-radius: 10px; background: color-mix(in oklab, var(--ink) 5%, transparent); color: var(--muted); text-decoration: none; font-size: 14px; line-height: 1.2; }
+.langpop a:hover { background: color-mix(in oklab, var(--ink) 10%, transparent); color: var(--ink); }
+/* the flags are one picture (flags.svg), --n is the place in it. Browsers keep it: a new flag = the next v */
+.langpop a::before { content: ""; flex: none; width: 22px; height: 16px; border-radius: 3px; background: url(/flags.svg?v=1) 0 calc(var(--n, 99) * -20px) / 22px auto no-repeat; box-shadow: 0 0 0 1px color-mix(in oklab, var(--ink) 16%, transparent); }
+.langpop a[lang="en"] { --n: 0; } .langpop a[lang="pt"] { --n: 1; } .langpop a[lang="de"] { --n: 2; } .langpop a[lang="es"] { --n: 3; } .langpop a[lang="fr"] { --n: 4; } .langpop a[lang="tr"] { --n: 5; } .langpop a[lang="ja"] { --n: 6; }
+.langpop a[lang="da"] { --n: 7; } .langpop a[lang="fo"] { --n: 8; } .langpop a[lang="pl"] { --n: 9; } .langpop a[lang="it"] { --n: 10; } .langpop a[lang="nl"] { --n: 11; } .langpop a[lang="sv"] { --n: 12; } .langpop a[lang="no"] { --n: 13; }
+.langpop a[lang="ro"] { --n: 14; } .langpop a[lang="ru"] { --n: 15; } .langpop a[lang="uk"] { --n: 16; } .langpop a[lang="lt"] { --n: 17; } .langpop a[lang="lv"] { --n: 18; } .langpop a[lang="vi"] { --n: 19; } .langpop a[lang="cs"] { --n: 20; }
+.langpop a[aria-current] { border-color: var(--ink); background: none; color: var(--ink); font-weight: 600; }
+.langpop a[aria-current]::after { content: ""; flex: none; margin-left: auto; width: 10px; height: 5px; border: solid #34d399; border-width: 0 0 2px 2px; transform: translateY(-2px) rotate(-45deg); }
+.themes p { margin: 4px 12px 6px; font-size: var(--t-label); font-weight: 500; color: var(--muted); }
+.themes button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 12px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--muted); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.themes button:hover { background: color-mix(in oklab, var(--ink) 7%, transparent); color: var(--ink); }
+.themes button.on { color: var(--ink); font-weight: 600; }
+.themes button.on::after { content: ""; margin-left: auto; width: 12px; height: 7px; border: solid currentColor; border-width: 0 0 2px 2px; transform: translateY(-2px) rotate(-45deg); }
+.themes i { width: 14px; height: 14px; border-radius: 50%; flex: none; display: block; box-shadow: inset 0 0 0 1px #ffffff26; }
+
+/* ---------------------------------------------------------------- hero: particles behind the head row (site.js) */
+.hero { position: relative; }
+.hero > #sky { position: absolute; inset: var(--nav) 0 auto 0; width: 100%; height: 46%; pointer-events: none; z-index: 0; opacity: .8; }
+.hero__note { margin: var(--s-3) 0 0; font-size: var(--t-small); color: #c4c4c4; }
+.hero__note a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-strong); }
+@media (min-width: 1024px) { .hero--product .hero__head > .btn-row { flex-wrap: wrap; } .hero--product .hero__head > .btn-row .hero__note { flex-basis: 100%; } }
+
+/* ---------------------------------------------------------------- the app preview (site.js: hover buttons, Copy menu, notes) */
+#library .app { margin-top: var(--s-7); display: grid; grid-template-columns: 200px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); background: #0d0d10; border: 1px solid var(--line-strong); border-radius: var(--r-lg); overflow: hidden; position: relative; font-size: 12.5px; color: #f5f5f7; text-align: left; }
+#library .app.fill { min-height: 0; }
+.app { --a-panel: #16161a; --a-panel2: #1e1e23; --a-line: #26262c; --a-muted: #a0a0ab; --a-dim: #85858f; --a-ok: #34d399; }
+.app svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.app .ec-logo { width: 24px; height: 24px; box-shadow: 0 4px 14px rgba(var(--accent-rgb), .33); }
+.arail { background: #0a0a0c; border-right: 1px solid var(--a-line); padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow: hidden; }
+ .aflt { display: flex; align-items: center; gap: 9px; padding: 7px 9px; border-radius: 10px; color: var(--a-muted); border: 1px solid transparent; position: relative; }
+
+.aflt.on { background: var(--a-panel); color: #f5f5f7; }
+.aflt em { margin-left: auto; font-style: normal; color: var(--a-dim); font-size: 11px; }
+.aflt u { text-decoration: none; width: 18px; height: 18px; border-radius: 6px; background: var(--a-panel2); color: var(--ec-link); font-size: 10px; font-weight: 600; display: grid; place-items: center; }
+.alab { font-size: 11px; font-weight: 500; color: var(--a-dim); padding: 12px 9px 4px; margin: 0; }
+.astat { margin-top: auto; background: var(--a-panel); border: 1px solid var(--a-line); border-radius: 10px; padding: 10px; display: grid; gap: 3px; }
+.astat b { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 500; }
+.astat b i { width: 7px; height: 7px; border-radius: 50%; background: var(--a-ok); }
+.astat small { color: var(--a-muted); font-size: 11px; } .astat .ok { color: var(--a-ok); }
+.amain { padding: 14px 16px 16px; min-width: 0; min-height: 0; overflow: hidden; position: relative; }
+/* the app's soft accent light at the top of the page area (TopGlow in the app): the same ellipse (900 x 380, to its far corner) centred at
+   70 % across and 120 px above the top, 11 % of the theme colour fading out by 70 %. Behind the content, never over it */
+.amain { isolation: isolate; }
+/* the app's TopGlow: an ellipse 900 x 380 px (a 380 px circle stretched 900 / 380), fading out at 70 % (7 Dec 2026: was
+   1273 x 537, the far corner of that circle, so the violet reached much further than in the app) */
+.amain::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: radial-gradient(900px 380px at 70% -120px, rgba(var(--accent-rgb), .11), rgba(var(--accent-rgb), 0) 70%); }
+.atop, .atool { display: flex; align-items: center; gap: 8px; }
+.atop { grid-column: 1 / -1; padding: 8px 10px 8px 12px; border-bottom: 1px solid var(--a-line); background: #0b0b0e; }
+.atop .atitle { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 500; margin: 0 2px 0 0; padding-right: 10px; border-right: 1px solid var(--a-line); }
+.aplain { display: grid; place-items: center; width: 26px; height: 26px; color: var(--a-muted); }
+.awin { display: flex; gap: 2px; margin-left: 2px; padding-left: 8px; border-left: 1px solid var(--a-line); color: var(--a-muted); }
+.awin i { display: grid; place-items: center; width: 26px; height: 24px; } .awin svg { width: 12px; height: 12px; }
+.apill { display: flex; align-items: center; gap: 5px; border: 1px solid var(--a-line); border-radius: 99px; padding: 3px 9px; color: var(--a-muted); font-size: 11px; white-space: nowrap; }
+.apill i { width: 6px; height: 6px; border-radius: 50%; background: var(--a-ok); }
+.app kbd { font: 600 10px/1 "Cantarell", "Segoe UI", "Noto Sans", system-ui, sans-serif; background: var(--a-panel2); border: 1px solid #34343c; border-bottom-width: 2px; border-radius: 6px; padding: 2px 5px 1px; color: #f5f5f7; }
+.agrow { flex: 1; }
+.abtn { display: flex; align-items: center; gap: 6px; border: 1px solid var(--a-line); background: var(--a-panel); border-radius: 10px; padding: 5px 10px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+.abtn .rec { width: 7px; height: 7px; border-radius: 50%; background: #fb5c7c; }
+.abtn.pri { background: var(--p-accent); color: var(--p-accent-ink); border-color: transparent; }
+/* Record has its menu arrow at its right end, no line before it, like the app's Record button (7 Dec 2026) */
+.abtn--split { padding-right: 0; }
+.abtn--split .adrop { display: grid; place-items: center; align-self: stretch; margin: -5px 0 -5px 0; padding: 0 6px 0 2px; color: var(--a-muted); }
+.abtn--split .adrop:hover { color: inherit; }
+.abtn--split .adrop svg { width: 11px; height: 11px; }
+.atool { margin: 0 0 4px; color: var(--a-muted); font-size: 12.5px; } .atool > span { white-space: nowrap; }
+.aname { display: flex; align-items: center; gap: 4px; color: #f5f5f7; font-weight: 500; font-size: 14px; }
+.aname svg, .apill svg, .abtn svg { width: 12px; height: 12px; }
+.asearch { display: flex; align-items: center; gap: 6px; border: 1px solid var(--a-line); background: var(--a-panel); border-radius: 10px; padding: 5px 10px; width: 170px; color: var(--a-dim); } .asearch svg { width: 12px; height: 12px; }
+.agroup { font-weight: 500; font-size: 12.5px; margin: 12px 0 8px; } .agroup em { font-style: normal; color: var(--a-dim); font-weight: 400; margin-left: 4px; }
+.agrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.mclip { border: 1px solid var(--a-line); background: var(--a-panel); border-radius: 10px; overflow: hidden; transition: transform var(--dur) var(--ease), border-color var(--dur) var(--ease); }
+.mclip:hover { transform: translateY(-2px); border-color: rgba(var(--accent-rgb), .55); }
+.mthumb { aspect-ratio: 16 / 9; position: relative; overflow: hidden; background: #000; }
+.mthumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.mthumb b { position: absolute; right: 6px; bottom: 6px; font-size: 11px; font-weight: 500; background: #000c; padding: 1px 5px; border-radius: 6px; }
+.mmeta { display: flex; align-items: center; gap: 6px; padding: 8px 9px; }
+.mmeta > div { min-width: 0; flex: 1; }
+.mmeta strong { display: block; font-size: 12.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mmeta small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--a-dim); font-size: 11px; }
+.mact { display: flex; align-items: center; gap: 4px; color: var(--a-muted); flex: none; }
+.mact i { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; cursor: pointer; }
+.mact i:hover { background: var(--a-panel2); color: #f5f5f7; }
+.mact svg { width: 12px; height: 12px; }
+.mact .mx { display: none; } .mclip:hover .mact .mx, .mclip.menu .mact .mx { display: grid; }
+.mclip:hover .mmeta > div, .mclip.menu .mmeta > div { visibility: hidden; }
+.mcopy { display: flex; align-items: center; border: 1px solid var(--a-line); border-radius: 6px; }
+.mcopy .mch { width: 14px; } .mcopy .mch svg { width: 9px; height: 9px; stroke-width: 2.6; }
+.mstar.on { color: #ffd23f; } .mstar.on svg { fill: #ffd23f; stroke: #ffd23f; }
+
+.mmenu { position: absolute; z-index: 5; width: 260px; background: var(--a-panel); border: 1px solid var(--a-line); border-radius: 10px; padding: 5px; font-size: 12.5px; }
+.mmenu[hidden] { display: none; }
+.mmenu button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 0; background: none; color: #f5f5f7; font: inherit; border-radius: 6px; text-align: left; cursor: pointer; }
+.mmenu button:hover { background: var(--a-panel2); }
+.mmenu button small { margin-left: auto; color: var(--a-dim); font-size: 11px; }
+.mmenu button.main { font-weight: 500; }
+.mmenu .chips { display: flex; gap: 4px; padding: 0 8px 6px; }
+.mmenu .chips button { width: auto; padding: 2px 8px; border: 1px solid var(--a-line); border-radius: 99px; font-size: 11px; color: var(--a-muted); }
+.mmenu .chips button.on { border-color: rgba(var(--accent-rgb), .7); color: var(--ec-link); }
+.mmenu hr { border: 0; border-top: 1px solid var(--a-line); margin: 5px 2px; }
+.mmenu p { color: var(--a-dim); font-size: 11px; margin: 4px 8px 2px; }
+.atoasts { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; align-items: center; z-index: 6; pointer-events: none; width: max-content; max-width: 92%; }
+.atoast { pointer-events: auto; background: var(--a-panel2); border: 1px solid var(--a-line); border-radius: 10px; padding: 9px 12px; font-size: 12.5px; color: var(--a-muted); display: flex; gap: 10px; align-items: center; opacity: 0; transform: translateY(10px); transition: opacity .2s, transform .2s; }
+.atoast.on { opacity: 1; transform: none; }
+.atoast b { color: #f5f5f7; font-weight: 500; }
+.atoast a { white-space: nowrap; font-weight: 500; color: var(--ec-link); }
+.amain::after { content: ""; position: absolute; inset: auto 0 0 0; height: 64px; background: linear-gradient(transparent, #0d0d10); pointer-events: none; }
+/* 30 Nov 2026: the preview looks like Echo 2.0.28 - tabs on top of the sidebar, square icon tiles, see-through marks
+   on the pictures, Delete / Folder / Cloud sliding out left of Edit, and a Settings page you can open */
+.atop .atitle { display:flex; align-items:center; gap:8px; font-weight:600; font-size:15px; margin:-8px 0; padding:0; width:188px; flex:none; align-self:stretch; border-right:0; position:relative; box-sizing:border-box; }
+/* the line after the page name sits right over the sidebar's edge and runs the bar's full height, fading out at the top */
+.atop .atitle::after { content:""; position:absolute; right:0; top:0; bottom:0; width:1px; background:linear-gradient(transparent, var(--a-line) 60%); }
+.atitle .ec-logo { width:24px; height:24px; }
+.app[data-view="library"] .vset, .app[data-view="settings"] .vlib { display:none; }
+.atop .apill { border:0; padding:3px 6px; }
+.atop .apill svg { width:10px; height:10px; }
+.atop .abtn { background:var(--a-panel); }
+.atop .abtn.pri { background:rgba(var(--accent-rgb),.11); border-color:rgba(var(--accent-rgb),.3); box-shadow:none; color:inherit; }
+.atop .abtn.pri:hover { background:rgba(var(--accent-rgb),.18); border-color:rgba(var(--accent-rgb),.5); filter:none; }
+/* Record's dot gives under the mouse and sends one ring out, like the app's (barbtn.slint) */
+.atop .abtn .rec { position:relative; transition:transform .26s cubic-bezier(.3,1.5,.5,1); } .atop .abtn:active .rec { transform:scale(.6); transition-duration:.09s; }
+.atop .rec.go::after { content:""; position:absolute; inset:0; border-radius:50%; box-shadow:0 0 0 1.5px #fb5c7cbf; opacity:0; animation:recring .52s ease-out; }
+@keyframes recring { from { opacity:1; } to { opacity:0; transform:scale(2.4); } } @media (prefers-reduced-motion:reduce) { .atop .rec.go::after { animation:none; } }
+.arail { background:#0b0b0e; padding:12px 10px 10px; }
+.atabs { display:flex; gap:14px; padding:2px 6px 10px; margin-bottom:6px; border-bottom:1px solid var(--a-line); }
+.atab { color:var(--a-muted); font-weight:600; font-size:12.5px; padding-bottom:3px; border-bottom:2px solid transparent; cursor:pointer; }
+.atab:hover { color:#f5f5f7; }
+.app[data-view="library"] .atab[data-v="library"], .app[data-view="settings"] .atab[data-v="settings"] { color:#f5f5f7; border-bottom-color:rgb(var(--accent-rgb)); }
+.arail .vlib, .arail .vset { display:flex; flex-direction:column; gap:1px; }
+.app[data-view="library"] .arail .vset, .app[data-view="settings"] .arail .vlib { display:none; }
+.aflt, .aset { padding:5px 8px; gap:9px; }
+.aset { display:flex; align-items:center; border-radius:10px; color:var(--a-muted); cursor:pointer; }
+.aset:hover, .aflt:hover { color:#f5f5f7; }
+.aset.on { background:linear-gradient(90deg,rgba(var(--accent-rgb),.22),rgba(var(--accent-rgb),.03)); color:#f5f5f7; box-shadow:inset 2px 0 0 rgb(var(--accent-rgb)); }
+.ati { width:18px; height:18px; border-radius:6px; background:var(--a-panel2); display:grid; place-items:center; flex:none; color:var(--a-muted); }
+.ati svg { width:11px; height:11px; }
+.aflt.on .ati { background:rgba(var(--accent-rgb),.25); color:var(--ec-link); }
+.aflt.on { background:var(--a-panel); }
+.aflt u { width:18px; height:18px; }
+.asearch--set { width:auto; margin:2px 0 6px; font-size:11px; }
+.asearch kbd { margin-left:auto; font-size:9px; padding:1px 3px; } .asearch kbd + kbd { margin-left:2px; }
+.astat { background:none; border:0; border-top:1px solid var(--a-line); border-radius:0; padding:10px 4px 0; gap:4px; }
+.astat b { justify-content:space-between; font-size:12.5px; } .astat b em { font-style:normal; color:var(--ec-link); font-weight:600; }
+.apc{ display:flex; align-items:center; gap:8px; } .apc .abar { flex:1; margin:0; height:6px; background:repeating-linear-gradient(115deg,var(--a-panel2) 0 2px,transparent 2px 4px); }
+.apc .abar i { width:8%; }
+.atool { gap:10px; margin-bottom:8px; }
+.aplain2 { display:flex; align-items:center; gap:5px; color:var(--a-muted); } .aplain2 b { color:#f5f5f7; font-weight:600; } .aplain2 svg { width:12px; height:12px; }
+.aseg { display:flex; gap:2px; } .aseg i { display:grid; place-items:center; width:24px; height:22px; border-radius:6px; color:var(--a-muted); } .aseg i.on { background:var(--a-panel2); color:#f5f5f7; } .aseg svg { width:12px; height:12px; }
+.asearch { width:180px; }
+.agroup { display:flex; align-items:center; gap:2px; margin:10px 0 8px; padding:6px 10px; border-radius:10px; background:linear-gradient(90deg,rgba(255,255,255,.05),transparent 70%); font-size:12.5px; }
+.mclip { background:color-mix(in srgb, var(--a-panel) 70%, #0d0d10); }
+.mmarks { position:absolute; left:6px; bottom:6px; display:flex; gap:4px; }
+.mk { font-style:normal; display:flex; align-items:center; gap:3px; font-size:9px; font-weight:600; letter-spacing:.04em; color:#fff; background:#ffffff1f; border:1px solid #ffffff40; border-radius:6px; padding:1px 5px; backdrop-filter:blur(6px); }
+.mk svg { width:9px; height:9px; } .mk--ico { padding:1px 3px; }
+.mk--new { background:rgba(var(--accent-rgb),.32); border-color:rgba(var(--accent-rgb),.7); }
+.mthumb::after { content:""; position:absolute; left:0; right:0; bottom:0; height:40%; background:linear-gradient(transparent,#0008); pointer-events:none; }
+.mthumb b, .mmarks { z-index:1; }
+.medit { cursor:pointer; }
+/* the settings page: one page you can look at, the others say so */
+@media (max-width:1023px) { .app[data-view="settings"] .vset { display:none; } .app[data-view="settings"] .vlib { display:block; } .atop .atitle { width:auto; padding-right:12px; } }
+.mclip:hover .mmeta > div, .mclip.menu .mmeta > div { visibility: visible; }
+.mact .mx { display: grid; max-width: 0; opacity: 0; overflow: hidden; margin-right: -4px; transition: max-width .18s, opacity .15s, margin .18s; }
+.mclip:hover .mact .mx, .mclip.menu .mact .mx { max-width: 22px; opacity: 1; margin-right: 0; }
+.mx.del:hover { color: #fb5c7c; }
+@media (max-width: 1023px) {
+  #library .app { grid-template-columns: minmax(0, 1fr); }
+  .arail, .apill, .asearch, .awin, .aplain, .atool .ahide { display: none; }
+}
+@media (max-width: 639px) {
+  .agrid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .agrid .mclip:nth-child(3) { display: none; }
+  .mact, .atop .abtn:not(.pri) { display: none; }
+}
+
+/* ---------------------------------------------------------------- small Echo UI pieces inside the feature cards */
+#features .panel { --p-h: 300px; }
+
+/* ---------------------------------------------------------------- the measured table (statement section) */
+.ec-measure { width: 100%; border-collapse: collapse; font-size: var(--t-body); }
+.ec-measure th { text-align: left; color: var(--muted); font-weight: 500; font-size: var(--t-small); padding: 0 0 var(--s-2); }
+.ec-measure td { padding: var(--s-3) 0; border-top: 1px solid var(--line); color: var(--muted); }
+.ec-measure tr.us td { color: var(--ink); }
+.ec-how { color: #c4c4c4; font-size: var(--t-small); line-height: 1.6; margin: var(--s-4) 0 0; }
+
+/* ---------------------------------------------------------------- import window (switch section) */
+.impmock { background: #0d0d10; border: 1px solid #26262c; border-radius: 10px; padding: 8px 20px 12px; color: #f5f5f7; font-size: 14px; width: 500px; }
+.impmock .imt { font-size: 12.5px; color: #85858f; font-weight: 500; padding: 12px 0 4px; margin: 0; }
+.imr { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid #ffffff10; }
+.imr:last-child { border-bottom: 0; }
+.imr > div { flex: 1; min-width: 0; } .imr b { display: block; font-weight: 500; } .imr small { color: #85858f; font-size: 12.5px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.imr > span { border: 1px solid #26262c; background: #1e1e23; border-radius: 10px; padding: 6px 14px; font-weight: 500; font-size: 12.5px; }
+.imr.run b { color: var(--ec-link); }
+.imr i { display: block; height: 5px; border-radius: 99px; background: #1e1e23; margin-top: 8px; overflow: hidden; }
+.imr i u { display: block; height: 100%; width: 62%; background: var(--p-accent); border-radius: 99px; }
+
+/* ---------------------------------------------------------------- storage: real service icons */
+.ec-icons { display: flex; flex-wrap: wrap; gap: var(--s-3); margin: 0; padding: 0; list-style: none; }
+.ec-icons li { display: flex; align-items: center; gap: var(--s-2); padding: 8px 12px 8px 8px; border: 1px solid var(--line); border-radius: var(--r-sm); font-size: var(--t-small); }
+.ec-icons img { width: 24px; height: 24px; display: block; }
+
+/* ---------------------------------------------------------------- FAQ: <details open> */
+.faq details { border-bottom: 1px solid var(--line); padding: var(--s-4) 0; }
+.faq details:first-child { padding-top: 0; }
+.faq summary { list-style: none; cursor: pointer; font-family: var(--font-display); font-weight: var(--display-weight); font-size: var(--t-card); line-height: 1.35; color: var(--ink); }
+.faq summary::-webkit-details-marker { display: none; }
+.faq details p { margin: var(--s-2) 0 0; color: var(--ink); opacity: .82; }
+.faq a, .ec-link-ink { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-strong); }
+
+/* ---------------------------------------------------------------- the first-visit tour (site.js), in the new look */
+.wtinv { position: fixed; left: 50%; bottom: 22px; transform: translate(-50%, 20px); opacity: 0; z-index: 80; display: flex; align-items: center; gap: 10px; background: var(--p-surface); border: 1px solid var(--line-strong); border-radius: var(--r-md); padding: 10px 10px 10px 16px; font-size: 14px; transition: .3s; color: var(--p-ink); width: max-content; max-width: calc(100vw - 32px); }
+.wtinv.on { opacity: 1; transform: translate(-50%, 0); }
+.wtinv i { font-style: normal; color: var(--p-muted); }
+.wtinv button { flex: none; white-space: nowrap; border: 0; border-radius: var(--r-btn); height: 36px; padding: 0 14px; font: inherit; font-weight: 500; cursor: pointer; }
+.wtgo, .wtbtns .wtnext { background: var(--p-action); color: var(--p-action-ink); }
+.wtno { background: none; color: var(--p-muted); }
+.wtour { position: fixed; inset: 0; z-index: 90; pointer-events: none; }
+.wthole { position: fixed; border-radius: var(--r-lg); box-shadow: 0 0 0 9999px rgba(5,5,8,.78), 0 0 0 2px var(--p-accent); transition: all .35s ease; pointer-events: none; }
+.wtbub { pointer-events: auto; position: fixed; width: 340px; max-width: calc(100vw - 32px); background: var(--p-surface); border: 1px solid var(--line-strong); border-radius: var(--r-md); padding: 16px 18px; transition: top .35s, left .35s; color: var(--p-ink); }
+.wtk { display: block; font-size: 12.5px; font-weight: 500; color: var(--ec-link); margin-bottom: 6px; }
+.wtbub b { font-size: 17px; font-weight: 500; display: block; }
+.wtbub p { color: var(--p-muted); font-size: 14px; line-height: 1.5; margin: 6px 0 14px; }
+.wtbtns { display: flex; gap: 8px; align-items: center; } .wtn { flex: 1; color: var(--p-muted); font-size: 12.5px; }
+.wtbtns button { border: 1px solid var(--line-strong); border-radius: var(--r-btn); height: 36px; padding: 0 14px; font: inherit; font-weight: 500; cursor: pointer; background: transparent; color: inherit; }
+
+/* GPU makers' marks on light tiles (their real colours need a light ground) */
+
+.ec-faq { margin-top: var(--s-7); }
+
+/* tablet and phone heights: the feature tiles fit their two screens, the phone hero its one */
+@media (max-width: 1279px) { #features .panel { --p-h: 240px; } }
+
+@media (min-width: 640px) and (max-width: 1023px) { .ec-faq { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .ec-faq > .faq { grid-column: auto; } }
+/* (was: #faq, #faq-setup two screens at 1024-1279; they fit one, the checker called them sparse) */
+@media (max-width: 639px) {
+  #features .panel { --p-h: 150px; }
+  .ec-faq { margin-top: var(--s-6); }
+  .faq details { padding: var(--s-3) 0; }
+  .hero__note { display: none; }
+  .hero--product .hero__stage { aspect-ratio: 4 / 3; }
+}
+
+.ec-soft { color: #c4c4c4; }
+
+/* phones only: next to the button the link has no pull (below), and a pull there that ended on hover moved it and the Store
+   badge 8 px to the right */
+@media (max-width: 639px) { .hero__head .dl > .btn--secondary:first-child, .hero__head .dl > .btn--primary + .btn--secondary { margin-left: calc(-1 * var(--s-2)); } }
+.footer.closing { --action: var(--p-action); --action-ink: var(--p-action-ink); }
+
+/* the hero's lead and buttons start on the page's split line (col 8, x 841 at 1440), the h1 keeps cols 1-7 - since
+   12 Dec 2026 col 7 / cols 1-6 for the one-row downloads with the Store badge (the badge block at the end) */
+@media (min-width: 1280px) {
+  html .hero--product:has(.hero__stage > :is([data-product], img, picture)) .hero__head .hero__lead,
+  html .hero--product:has(.hero__stage > :is([data-product], img, picture)) .hero__head > .btn-row { grid-column: 8 / -1; }
+}
+.ec-faq { align-items: stretch; }
+@media (max-width: 639px) { .mmeta strong, .mmeta small { white-space: normal; overflow: visible; text-overflow: clip; } }
+.hero__stage > picture { position: absolute; inset: 0; }
+.hero__stage > picture > img { width: 100%; height: 100%; max-width: none; object-fit: cover; object-position: var(--ly-pos, 0% 0%); display: block; }
+
+/* 11 Nov 2026: no pale "sage" boxes; the example panels sit on a dark Echo-violet ground */
+html[data-ground] { --ground-bg: #17141f; --ground-surface: #201b2c; --ground-ink: #efefef; --ground-muted: #aaa4bb; --ground-accent: #8b6dff; }
+
+/* big screens (echo-head.js zooms the page by --z): screen units are zoomed too, so every rule that sizes by the
+   screen divides by --z again; the page then is one 1600x900 layout at 1920x1080 and at 2560x1440 */
+/* the page behind an open dialog stays where it is; the bar's place stays too, so nothing moves sideways */
+html:has(dialog:modal) { overflow: hidden; scrollbar-gutter: stable; }
+html[data-zoom] { --ly-screen: calc(100svh / var(--z) - var(--ly-nav)); --ly-fit: calc(100svh / var(--z) - var(--padt, 120px) - var(--padb, 72px) - var(--bar, 0px)); --ly-hero-h: calc(100svh / var(--z) - var(--nav, 72px) - var(--hgap, 48px) - var(--hpadb, 64px) - var(--bar, 0px)); }
+html[data-zoom] main > :is(section, .section), html[data-zoom] footer.closing { height: calc(var(--h, 1) * 100svh / var(--z)); }
+html[data-zoom] main > :is(.hero, .section--hero) { height: calc(100svh / var(--z)); }
+/* the windows that open over a page keep inside the screen when the page is zoomed: their screen-height limit is zoomed too (21 Dec 2026: the Post a clip window ran past the top and bottom on a 1440p screen) */
+html[data-zoom] dialog.pc { max-height: calc(100dvh / var(--z) - 48px); }
+html[data-zoom] dialog.mk { max-height: calc(100dvh / var(--z) - 32px); }
+html[data-zoom] dialog.fls { max-height: min(620px, calc(100dvh / var(--z) - 64px)); }
+html[data-zoom] .hero--product .hero__stage:has(> img:not(.is-cutout), > picture) { margin-inline: calc(50% - 50vw / var(--z)); }
+
+html[data-zoom] .mo-lt__type { font-size: min(150px, 9vw / var(--z)); }
+
+/* the small extras: today's twelve, three columns */
+.ec-extras { list-style: none; margin: var(--s-7) 0 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-6) var(--gutter); }
+.ec-extras li { display: flex; gap: var(--s-4); align-items: flex-start; }
+.ec-extras b { display: block; font-weight: 500; font-size: var(--t-body); margin-bottom: 2px; }
+.ec-extras li > span:last-child > span { display: block; color: #c4c4c4; font-size: var(--t-body); line-height: 1.5; }
+.ec-ico { flex: none; width: 40px; height: 40px; border-radius: var(--r-md); background: var(--ground-surface); color: #a996ff; display: grid; place-items: center; }
+.ec-ico svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+@media (max-width: 1023px) { .ec-extras { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 639px) { .ec-extras { grid-template-columns: minmax(0, 1fr); gap: var(--s-5); } }
+/* built with + the Electron comparison */
+
+.ec-claim { margin: var(--s-4) 0 0; font-weight: 500; }
+
+/* the extras: icon above the words, so every line starts on the column */
+.ec-extras li { display: block; }
+.ec-extras .ec-ico { margin-bottom: var(--s-3); }
+/* the example boxes: a mid Echo-violet ground (light enough for the UI to stand on, not pale) */
+html[data-ground] { --ground-bg: #6b56c2; --ground-surface: #7a66cf; --ground-ink: #ffffff; --ground-muted: #e8e2ff; --ground-accent: #ffffff; }
+.ec-ico { background: #201b2c; }
+/* the extras' icons sit flush on the column line (no tile), so every item starts on the grid */
+.ec-extras .ec-ico { width: auto; height: auto; background: none; display: block; place-items: start; color: #a996ff; }
+.ec-extras .ec-ico svg { width: 24px; height: 24px; display: block; }
+
+/* 11 Nov 2026: the hero screenshot no longer runs off both sides of the
+   screen; it sits inside the page edges as an app window, the whole width of the app visible, the bottom
+   running into the next screen */
+html .hero--product .hero__stage:has(> img:not(.is-cutout), > picture), html[data-zoom] .hero--product .hero__stage:has(> img:not(.is-cutout), > picture) {
+  margin-inline: 0; border: 0; border-radius: 0;
+  overflow: hidden; box-shadow: 0 -20px 80px rgba(var(--accent-rgb), .18);
+}
+html .hero__stage > picture > img { object-position: 0% 0%; }
+
+/* 11 Nov 2026: Echo's REAL in-app look, from prototype-native: the in-game popup (ui/popup.slint) and the
+   Copy menu (ui/theme.slint CopyMenuBody), the app's own sizes and colours, shown 1.25x so they read on the page */
+.ec-real { zoom: 1.25; font-family: "Cantarell", "Segoe UI", "Noto Sans", system-ui, sans-serif; color: #f5f5f7; letter-spacing: 0; }
+
+/* Echo's memory next to Medal's, as bars */
+.ec-bars { display: grid; gap: 14px; margin-top: 32px; }
+.ec-bars p { display: grid; grid-template-columns: 64px 1fr 92px; gap: 16px; align-items: center; }
+.ec-bars b { font-weight: 500; }
+.ec-bars i { display: block; height: 40px; width: var(--w); border-radius: 10px; background: var(--line); background: color-mix(in srgb, var(--ink) 16%, transparent); }
+.ec-bars p:first-child i { background: linear-gradient(90deg, #5b3df0, #8e74ff); }
+.ec-bars em { font: 500 16px "JetBrains Mono", monospace; white-space: nowrap; }
+@supports (animation-timeline: view()) { html:not([data-motion="off"]) .ec-bars i { animation: ec-bar 1s cubic-bezier(.2, .8, .2, 1) both; animation-timeline: view(); animation-range: entry 20% entry 100%; } }
+@keyframes ec-bar { from { width: 0; } }
+@media (prefers-reduced-motion: reduce) { .ec-bars i { animation: none !important; } }
+
+@media (max-width: 639px) {
+  #features .panel { --p-h: 300px; }
+  .ec-real { zoom: 1; }
+}
+
+/* 11 Nov 2026 (they sat off to the side and didn't move): the popups are one width and centred in their card;
+   they come in one after another the way Echo's popup does (fade in, content slides in from the right, 250 ms),
+   stay, then all fade out and the loop starts again (7.5 s). The Copy menu's highlight walks down the rows.
+   Still with reduced motion. */
+
+@keyframes ec-toast-in {
+  0% { opacity: 0; }
+  4% { opacity: 1; }
+  88% { opacity: 1; }
+  96%, 100% { opacity: 0; }
+}
+@keyframes ec-toast-slide { 0% { transform: translateX(14px); } 4%, 100% { transform: none; } }
+
+@keyframes ec-row-hi { 0%, 18% { background: #1e1e23; } 22%, 100% { background: transparent; } }
+
+/* the shared clip plays in the chat (play button fades, a progress line runs), the Medal import counts up */
+@keyframes ec-play-btn { 0%, 12% { opacity: 1; } 18%, 92% { opacity: 0; } 100% { opacity: 1; } }
+@keyframes ec-play-bar { 0%, 15% { transform: scaleX(0); } 92% { transform: scaleX(1); } 100% { transform: scaleX(1); opacity: 0; } }
+
+@keyframes ec-import { 0% { width: 18%; } 85%, 100% { width: 100%; } }
+html:not([data-motion="off"]) .imr i u { animation: ec-import 7s cubic-bezier(.3, .1, .3, 1) infinite; }
+@media (prefers-reduced-motion: reduce) { .imr i u { animation: none !important; } }
+/* phones: the kit centres only its own .ui fragments; Echo's examples centre the same way and never run past the panel */
+.stage > :is(.at-rise, .at-corner) > :is(.ec-toasts, .ec-copy, .ec-chat, .impmock) { margin-inline: auto; max-width: 100%; box-sizing: border-box; }
+
+@media (max-width: 639px) { .impmock { zoom: .86; } }
+/* tablets: two narrow columns, so the examples show at the app's own size and the panels are tall enough to hold them */
+@media (min-width: 640px) and (max-width: 1023px) {
+  #features .panel { --p-h: 420px; }
+  .ec-real { zoom: 1; }
+}
+
+/* 11 Nov 2026: Echo Cloud vs your own cloud, row by row */
+.ec-cmp { margin-top: var(--s-7); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--p-surface); overflow: hidden; }
+.ec-cmp__row { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1fr); align-items: center; border-top: 1px solid var(--line); }
+.ec-cmp__row:first-child { border-top: 0; }
+.ec-cmp__row > * { padding: 14px var(--s-5); color: #d6d6d6; }
+.ec-cmp__row > [role="rowheader"] { color: #c4c4c4; }
+.ec-cmp__row > :nth-child(3) { background: rgba(var(--accent-rgb), .07); }
+.ec-cmp__head > * { padding-top: var(--s-5); padding-bottom: var(--s-5); align-self: stretch; }
+.ec-cmp__col { display: grid; gap: 6px; align-content: start; }
+.ec-cmp__col b { font-family: var(--font-display); font-weight: 500; font-size: var(--t-card); color: var(--ink); display: flex; align-items: center; gap: 10px; }
+.ec-cmp__col em { font-style: normal; font-family: var(--font-text); font-size: 12.5px; font-weight: 500; letter-spacing: .04em; color: #b9f5d0; border: 1px solid #34d39966; background: #34d3991a; border-radius: 99px; padding: 1px 9px; }
+.ec-cmp__col small { color: #a3a3a3; font-size: var(--t-small); }
+.ec-cmp__logos { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ec-cmp__logos img { width: 20px; height: 20px; display: block; }
+.ec-cmp__logos span { margin-left: 2px; }
+.ec-yes { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: rgba(var(--accent-rgb), .22); }
+.ec-yes svg { width: 15px; height: 15px; fill: none; stroke: #cdbfff; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.ec-no { display: inline-grid; place-items: center; width: 26px; height: 26px; color: #8a8a8a; font-size: 17px; }
+.ec-no + small { margin-left: 8px; color: #a3a3a3; font-size: var(--t-small); }
+
+@media (max-width: 639px) {
+  .ec-cmp__row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .ec-cmp__row > [role="rowheader"], .ec-cmp__head > :first-child{ grid-column: 1 / -1; padding-bottom: 0; }
+  .ec-cmp__head > :first-child{ display: none; }
+  .ec-cmp__row > * { padding: 10px var(--s-4); font-size: 15px; }
+  .ec-cmp__row > [role="rowheader"] { padding-top: 14px; font-weight: 500; color: var(--ink); }
+  .ec-cmp__row > :nth-child(3) { background: none; }
+  .ec-cmp__col b { font-size: 20px; flex-wrap: wrap; }
+  .ec-cmp__logos span { flex-basis: 100%; margin: 0; }
+}
+.ec-cmp__logos img[src$="filen.svg"] { filter: invert(1); }
+.ec-cmp__row { align-items: stretch; }
+.ec-cmp__row > span { display: flex; align-items: center; flex-wrap: wrap; }
+
+/* the editor card: Echo's editor (prototype-native ui/editor.slint) in small - top bar, video with a caption, tools,
+   the timeline (pieces #333 with film strips, the selected one yellow with handles, the red playhead sweeping) */
+
+@keyframes ec-ph { 0% { left: 10%; } 100% { left: 92%; } }
+
+/* 11 Nov 2026: the app's title-bar glow is back, ONLY on the library preview's title bar - the same two
+   layers as prototype-native ui/app.slint: an accent light from the left (15% -> 6% at 28% -> 0 at 60%), faded out
+   toward the bar's bottom edge, on the rail colour. Plus the window's own drop shadow. */
+#library .app > .atop { background:
+  linear-gradient(180deg, rgba(10, 10, 12, 0) 0%, rgba(10, 10, 12, .55) 60%, #0a0a0c 100%),
+  linear-gradient(90deg, rgba(124, 92, 255, .15) 0%, rgba(124, 92, 255, .06) 28%, rgba(124, 92, 255, 0) 60%),
+  #0a0a0c; }
+#library .app { box-shadow: 0 30px 80px #00000080; }
+
+/* the search card: Echo's "Search clips…" box (14 px, panel #16161a) finding clips by their auto-caption words */
+
+@keyframes ec-caret { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
+
+@keyframes ec-sr-in { 0%, 8% { opacity: 0; transform: translateY(6px); } 16%, 92% { opacity: 1; transform: none; } 100% { opacity: 0; } }
+
+/* 11 Nov 2026 (hover hid the name at once): like library.slint's .more - the extra buttons' box opens from
+   no width (0 -> its width, .18 s ease), fades in .15 s after .05 s (out .12 s), and the name is squeezed and ends in … */
+.mclip:hover .mmeta > div, .mclip.menu .mmeta > div { visibility: visible; }
+.mact .mx, .mclip:hover .mact .mx, .mclip.menu .mact .mx { display: grid; }
+.mmore { display: flex; gap: 4px; width: 0; overflow: hidden; opacity: 0; flex: none; transition: width .18s ease, opacity .12s; }
+.mclip:hover .mmore, .mclip.menu .mmore { width: 100px; opacity: 1; transition: width .18s ease, opacity .15s .05s; }
+@media (prefers-reduced-motion: reduce) { .mmore { transition: none !important; } }
+.mmore > .mx { flex: none; }
+
+/* every feature example sits in the middle of its panel at every width, whatever its height (no hand-set tops) */
+.stage > .at-rise.ec-mid { top: 50%; translate: 0 -50%; }
+
+/* phones: the audio card keeps 3 switches (that rule was only on #features), panels hold the editor */
+@media (max-width: 639px) {
+  #features .panel{ --p-h: 320px; }
+}
+
+/* the audio card: Echo's Settings > Audio (settings.rs + settings.slint): box titles, rows with the app's slider
+   (the 30 Nov block further down draws it) + "%" + switch (42x24, accent on / #3a3a3a off, 18 px knob) */
+
+.ec-sl { position: relative; flex: none; width: 112px; height: 16px; }
+.ec-sl::before { content: ""; position: absolute; left: 0; right: 0; top: 6px; height: 4px; border-radius: 2px; background: #2a2a31; }
+.ec-sl::after { content: ""; position: absolute; left: 0; top: 6px; height: 4px; border-radius: 2px; background: #7c5cff; width: calc(8px + (100% - 16px) * var(--v)); }
+.ec-sl b { position: absolute; top: 0; left: calc((100% - 16px) * var(--v)); width: 16px; height: 16px; border-radius: 50%; background: #fff; z-index: 1; box-shadow: 0 1px 3px #0006; }
+
+.ec-sw { flex: none; position: relative; width: 42px; height: 24px; border-radius: 10px; background: #3a3a3a; }
+.ec-sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: left .15s; }
+.ec-sw.on { background: #7c5cff; }
+.ec-sw.on::after { left: 21px; }
+/* one slider moves, the way you'd set Discord quieter (loop) */
+@property --v { syntax: "<number>"; inherits: true; initial-value: 0; }
+@keyframes ec-vol { 0%, 15% { --v: .4; } 45%, 65% { --v: .22; } 95%, 100% { --v: .4; } }
+@keyframes ec-vol-txt { 0%, 15% { content: "80%"; } 30% { content: "60%"; } 45%, 65% { content: "45%"; } 80% { content: "60%"; } 95%, 100% { content: "80%"; } }
+
+.stage > :is(.at-rise, .at-corner) > .ec-au { margin-inline: auto; max-width: 100%; box-sizing: border-box; }
+
+
+/* the "Bring your old clips" menu card (11 Nov 2026): a small library column - imported clips slide into
+   their own month ("March 2025", library.rs group names), not into today */
+
+@keyframes ec-imp-in { 0%, 20% { opacity: 0; transform: translate(40px, -10px) scale(.9); } 38%, 88% { opacity: 1; transform: none; } 100% { opacity: 0; } }
+
+/* the colour button: a palette with four of the theme colours as its paint, the same size as the language globe */
+html .themebtn { width: 40px; height: 40px; border: 0; border-radius: var(--r-btn); background: transparent; color: var(--muted); }
+html .themebtn:hover, html .themebtn[aria-expanded="true"] { color: var(--ink); }
+html .themebtn svg { display: block; width: 20px; height: 20px; stroke-width: 1.6; }
+/* the filled half shows the colour picked (the same drawing as Appearance in the app) */
+html .themebtn svg .tf { fill: var(--p-accent); stroke: none; }
+html .themebtn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+/* the three small header controls: one height, one icon size, even gaps between what you see (the boxes' own padding counted) */
+@media (min-width: 1024px) {
+  html .nav__actions { gap: 6px; } html .nav__actions > .btn { margin-left: 10px; }
+  html .nav__actions .langbtn { height: 40px; padding: 0 8px; } html .nav__actions .langbtn svg { width: 18px; height: 18px; }
+  html .nav__actions .themebtn { width: 36px; height: 40px; } html .nav__actions .themebtn svg { width: 18px; height: 18px; }
+  html .nav__actions .ac > a, html .nav__actions .ac > button { width: 40px; height: 40px; } html .nav__actions .ac i { width: 28px; height: 28px; font-size: 12.5px; }
+}
+
+/* 11 Nov 2026: Echo Cloud reachable at the very end - one quiet line under the last Download button */
+.ec-cloudline { margin: var(--s-4) 0 0; font-size: var(--t-small); color: #c4c4c4; }
+.ec-cloudline a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-strong); white-space: nowrap; }
+.ec-cloudline a::after { content: " →"; }
+.ec-cloudline a:hover { text-decoration-color: currentColor; }
+.ec-vslink { margin-top: var(--s-3); } .ec-vslink a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-strong); } .ec-vslink a::after { content: " →"; } .ec-vslink a:hover { text-decoration-color: currentColor; }
+
+/* 12 Nov 2026, tasteskill gate on the shipped page */
+/* phones: every section grows with what it holds (at least one screen), so nothing runs into the next section and
+   the gaps between sections stay alike (gate: collide at 320, section-gaps / screen-height at 390) */
+@media (max-width: 639px) {
+  html main > section.section:not(.hero), html main > section.section:not(.hero).g2 { height: auto; min-height: calc(var(--hm, 1) * 100lvh); }
+  html main > section.section:not(.hero) > .wrap { height: auto; }
+}
+/* the comparison table: the corner cell says what the rows are (every row starts on the left), no link row */
+.ec-cmp__what { color: #a3a3a3; font-size: var(--t-small); align-self: end; }
+#storage .ec-cmp + .ec-vslink { margin-top: var(--s-5); }
+
+/* the hero's app window ends 32px above the fold; Echo's window has square corners and draws its own thin line */
+@media (min-width: 640px) {
+  html .hero--product .hero__stage:has(> img:not(.is-cutout), > picture), html[data-zoom] .hero--product .hero__stage:has(> img:not(.is-cutout), > picture) { margin-bottom: 32px; }
+}
+@media (max-width: 639px) { html main > section.section:not(.hero) > .wrap > .fill { flex: none; } }
+
+/* the last row of every footer (11 Nov 2026: a quiet link to the other Sonela apps, at the end of the scroll) */
+.ec-more { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3) var(--s-6); padding: var(--s-6) 0; border-top: 1px solid var(--line); }
+.ec-more a { display: flex; align-items: center; gap: var(--s-3); color: var(--ink); text-decoration: none; }
+.ec-more img { width: 32px; height: 32px; border-radius: 10px; flex: none; display: block; }
+.ec-more span { display: grid; line-height: 1.3; }
+.ec-more b { font-weight: 500; font-size: var(--t-small); }
+.ec-more small { font-size: 12.5px; color: #a3a3a3; }
+.ec-more__brand { margin-right: auto; }
+.ec-more__app { padding: 8px 14px 8px 8px; border-radius: 14px; border: 1px solid var(--line); transition: border-color .2s, background .2s; }
+.ec-more__app:hover { border-color: var(--line-strong); background: rgba(255, 255, 255, .04); }
+.ec-more__link { font-size: var(--t-small); text-decoration: underline !important; text-underline-offset: 3px; text-decoration-color: var(--line-strong) !important; }
+.ec-more__link::after { content: " →"; }
+@media (max-width: 639px) { .ec-more__brand { margin-right: 0; flex-basis: 100%; } .ec-more__app { flex: 1 1 100%; } }
+
+/* the close's download button (12 Nov 2026, the text looked off): the kit's btn--xl stretched to 640-1024 px
+   but came out ~33 px tall with 26 px display text on zoomed screens. Now the normal primary button, its own width */
+/* the arrow says "this takes you somewhere": links have it, a button that does something here (Save, Close, Sign in) doesn't.
+   The tip's Pay button opens the payment page, so it keeps it. */
+html[data-buttons="arrow"] button.btn:not(#tb-go, #bp-go)::after { display: none; }
+.closing__cta > .btn.ec-closebtn { align-self: flex-start; flex: none; }
+@media (max-width: 639px) { .closing__cta > .btn.ec-closebtn { align-self: stretch; justify-content: center; } }
+/* the footer's one-line description in the body font, normal spacing (the display font's tight tracking squeezed it) */
+.closing__links .footer__lede { font-family: var(--font-text); font-weight: 400; letter-spacing: 0; }
+
+/* 29 Nov 2026: language row in the footer (cloud/i18n/build.py writes it) */
+.ec-langs { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 24px 0 8px; font-size: var(--t-small); }
+.ec-langs a { color: var(--muted, inherit); text-decoration: none; }
+.ec-langs a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.ec-langs a[aria-current] { color: inherit; font-weight: 600; }
+/* 29 Nov 2026: the closing footer (big "Download Echo" + links + Sonela apps + languages) is taller than one short
+   wide screen (1400x900 laptops): system.css's fixed one-screen height squeezed it, the heading over the links.
+   It's the page's last block, so it grows instead (at least one screen, as before) */
+@media (min-width: 1280px) {
+  footer.closing { height: auto; min-height: 100vh; min-height: 100svh; }
+  footer.closing > .wrap { height: auto; }
+  footer.closing > .wrap > * { flex-shrink: 0; }
+}
+/* 30 Nov 2026: the hero shows the whole app screenshot, not a crop - the hero grows past one screen to fit it */
+@media (min-width: 640px) {
+  html main > .hero.hero--product, html[data-zoom] main > .hero.hero--product { height: auto; min-height: 0; }
+  html .hero--product > .wrap, html .hero--product .hero__in { height: auto; }
+  html .hero--product .hero__stage:has(> picture), html[data-zoom] .hero--product .hero__stage:has(> picture) { flex: none; height: auto; aspect-ratio: 1920 / 1043; }
+}
+/* the title bar's dividers are short centred lines like in the app (title | status | clip keys); the sidebar's
+   edge starts under the bar's bottom line */
+#library .atop .atitle::after { top: 50%; bottom: auto; height: 22px; transform: translateY(-50%); background: var(--a-line); }
+#library .atop .apill + .apill { position: relative; margin-left: 12px; }
+#library .atop .apill + .apill::before { content: ""; position: absolute; left: -11px; top: 50%; width: 1px; height: 18px; transform: translateY(-50%); background: var(--a-line); }
+
+/* 30 Nov 2026: the Copy menu, sliders, switches and Storage window look like Echo 2.0.28 */
+
+@keyframes ec-tile-hi { 0%, 18% { border-color: #7c5cff; background: #7c5cff1f; } 22%, 100% { border-color: #26262c; background: #1b1b20; } }
+
+/* sliders: the app's own numbers (settings.slint SSlider + theme.slint ProgLine). 200 px track, 24 px tall; the knob's
+   centre kx = 8 + (width - 16) * value. Fill: 4 px from 0 to kx, 10 px down, round on the left. Ticks: one slant every
+   5 px (6 px tall, 1.5 px, text at 13 %; the app shrinks a path so its stroke fits its box), 9 px down, only where i * 5 > kx + 6. Knob: the slanted ring in a
+   17 x 22 box, shrunk the same way (18 px tall), panel inside, accent 2.5 px. */
+.ec-sl { flex: 0 1 200px; min-width: 60px; width: auto; height: 24px; --kx: calc(8px + (100% - 16px) * var(--v)); }
+.ec-sl::before { top: 8px; height: 8px; border-radius: 0;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='5' height='8'%3E%3Cpath d='M2.75 1L1.25 7' stroke='%23f5f5f7' stroke-opacity='.13' stroke-width='1.5'/%3E%3C/svg%3E") 0 0 / 5px 8px repeat-x;
+  clip-path: inset(0 0 0 calc(var(--kx) + 6px)); clip-path: inset(0 0 0 round(up, var(--kx) + 6.01px, 5px)); }
+.ec-sl::after { top: 10px; height: 4px; border-radius: 2px 0 0 2px; width: var(--kx); }
+.ec-sl b { top: 1px; left: calc(var(--kx) - 8.5px); width: 17px; height: 22px; border: 0; border-radius: 0; transform: none; box-shadow: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='17' height='22'%3E%3Cpath d='M7.13 2.68L14.39 2.68L9.57 18.47L2.32 18.47Z' fill='%2316161a' stroke='%237c5cff' stroke-width='2.5' stroke-linejoin='round'/%3E%3C/svg%3E") 0 0 / 17px 22px no-repeat; }
+/* a slider that isn't a volume (Bitrate): the editor's thin line and round ring (edpanel.slint RoundTrack) */
+.ec-sl.rnd::before { top: 11px; height: 3px; border-radius: 2px; background: #f5f5f71a; clip-path: none; }
+.ec-sl.rnd::after { top: 11px; height: 3px; border-radius: 2px; }
+.ec-sl.rnd b { top: 4px; left: calc(var(--kx) - 8px); width: 16px; height: 16px; box-sizing: border-box; border: 2.5px solid rgb(var(--accent-rgb, 124 92 255)); border-radius: 50%; background: #16161a; }
+
+/* switches: squarer, with a square knob */
+.ec-sw { width: 40px; height: 22px; border-radius: 6px; background: #ffffff1a; }
+.ec-sw::after { width: 16px; height: 16px; border-radius: 3px; background: #a3a3a3; }
+.ec-sw.on { background: #7c5cff; }
+.ec-sw.on::after { left: 21px; background: #fff; }
+/* longer languages: these lines stay one line, like in the app */
+
+
+/* the preview uses the app's own fonts and sizes (prototype-native/ui: app.slint, settings.slint, theme.slint) */
+@font-face { font-family: "Cantarell"; font-weight: 400; font-display: swap; src: url("/fonts/cantarell-regular.woff2") format("woff2"); }
+@font-face { font-family: "Cantarell"; font-weight: 500; font-display: swap; src: url("/fonts/cantarell-medium.woff2") format("woff2"); }
+@font-face { font-family: "Cantarell"; font-weight: 600; font-display: swap; src: url("/fonts/cantarell-semibold.woff2") format("woff2"); }
+@font-face { font-family: "Cantarell"; font-weight: 700; font-display: swap; src: url("/fonts/cantarell-bold.woff2") format("woff2"); }
+@font-face { font-family: "Cantarell"; font-weight: 800; font-display: swap; src: url("/fonts/cantarell-extrabold.woff2") format("woff2"); }
+/* Cyrillic and Vietnamese letters in files of their own, loaded only by a page that has them */
+@font-face { font-family: "Cantarell"; font-weight: 400; font-display: swap; src: url("/fonts/cantarell-regular-cyr.woff2") format("woff2"); unicode-range: U+0400-045F, U+0490-0491, U+2116; }
+@font-face { font-family: "Cantarell"; font-weight: 500; font-display: swap; src: url("/fonts/cantarell-medium-cyr.woff2") format("woff2"); unicode-range: U+0400-045F, U+0490-0491, U+2116; }
+@font-face { font-family: "Cantarell"; font-weight: 600; font-display: swap; src: url("/fonts/cantarell-semibold-cyr.woff2") format("woff2"); unicode-range: U+0400-045F, U+0490-0491, U+2116; }
+@font-face { font-family: "Cantarell"; font-weight: 700; font-display: swap; src: url("/fonts/cantarell-bold-cyr.woff2") format("woff2"); unicode-range: U+0400-045F, U+0490-0491, U+2116; }
+@font-face { font-family: "Cantarell"; font-weight: 800; font-display: swap; src: url("/fonts/cantarell-extrabold-cyr.woff2") format("woff2"); unicode-range: U+0400-045F, U+0490-0491, U+2116; }
+@font-face { font-family: "Cantarell"; font-weight: 400; font-display: swap; src: url("/fonts/cantarell-regular-vi.woff2") format("woff2"); unicode-range: U+0102-0103, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303, U+0309, U+0323, U+1EA0-1EF9, U+20AB; }
+@font-face { font-family: "Cantarell"; font-weight: 500; font-display: swap; src: url("/fonts/cantarell-medium-vi.woff2") format("woff2"); unicode-range: U+0102-0103, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303, U+0309, U+0323, U+1EA0-1EF9, U+20AB; }
+@font-face { font-family: "Cantarell"; font-weight: 600; font-display: swap; src: url("/fonts/cantarell-semibold-vi.woff2") format("woff2"); unicode-range: U+0102-0103, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303, U+0309, U+0323, U+1EA0-1EF9, U+20AB; }
+@font-face { font-family: "Cantarell"; font-weight: 700; font-display: swap; src: url("/fonts/cantarell-bold-vi.woff2") format("woff2"); unicode-range: U+0102-0103, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303, U+0309, U+0323, U+1EA0-1EF9, U+20AB; }
+@font-face { font-family: "Cantarell"; font-weight: 800; font-display: swap; src: url("/fonts/cantarell-extrabold-vi.woff2") format("woff2"); unicode-range: U+0102-0103, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303, U+0309, U+0323, U+1EA0-1EF9, U+20AB; }
+/* Host Grotesk lacks letters of these languages, so the whole page is in Cantarell there: one font, not two mixed in a word */
+:root:is(:lang(tr), :lang(pl), :lang(lt), :lang(lv), :lang(ru), :lang(uk), :lang(vi)) { --font-display: "Cantarell", system-ui, sans-serif; --font-text: "Cantarell", system-ui, sans-serif; }
+#library .app { font-family: "Cantarell", "Segoe UI", "Noto Sans", system-ui, sans-serif; letter-spacing: 0; font-size: 14px; --a-dim: #6b6b76; }
+#library .app * { letter-spacing: inherit; }
+#library .atool .asearch { flex: none; white-space: nowrap; width: auto; min-width: 180px; box-sizing: border-box; } #library .atool .aplain2 { white-space: nowrap; }
+/* times, sizes and percents are in the app's second font */
+#library .mthumb b, #library .astat em, #library .apc > small:last-child { font-family: "JetBrains Mono", monospace; font-variant-ligatures: none; }
+.ec-ico .nf { fill: currentColor; stroke: none; opacity: .3; } .ec-ico .sf { fill: currentColor; stroke: none; }
+.abtn svg .sf { fill: currentColor; }
+#library .app kbd { font: 600 11px/18px "Cantarell", "Segoe UI", "Noto Sans", system-ui, sans-serif; padding: 0 6px; border-radius: 6px; border-color: #34343c; border-bottom-width: 2px; }
+#library .astat b{ font-weight: 600; }
+#library .astat b { font-size: 14px; } #library .astat small { font-size: 12.5px; }
+#library .alab { font-size: 11px; font-weight: 600; letter-spacing: .9px; text-transform: uppercase; }
+#library .aflt, #library .aset { font-size: 14px; line-height: 20px; gap: 10px; }
+#library .ati, #library .ati svg { width: 16px; height: 16px; }
+#library .ati { background: none; color: var(--a-dim); }
+#library .ati .nf { fill: currentColor; stroke: none; opacity: .35; }
+#library .on > .ati { background: none; color: #a78bfa; } #library .on > .ati .nf { opacity: .5; }
+@media (min-width: 1024px) {
+  #library .app { grid-template-columns: 264px minmax(0, 1fr); }
+  #library .app.fill { min-height: 780px; }
+  #library .atop { height: 52px; box-sizing: border-box; padding: 0 10px 0 16px; font-size: 12.5px; }
+  #library .atop .atitle { width: 248px; margin: 0; font-size: 17px; font-weight: 700; }
+  #library .atop .ec-logo { width: 28px; height: 28px; }
+  #library .atop .apill { font-size: 12.5px; }
+  #library .atop .abtn { height: 36px; box-sizing: border-box; border-radius: 10px; font-size: 14px; font-weight: 600; min-width: 112px; justify-content: center; }
+  #library .arail { padding: 18px 12px 14px; }
+  #library .atabs { height: 40px; gap: 2px; padding: 0 0 8px; margin: 0 0 4px; box-sizing: content-box; }
+  #library .atab { flex: 1; text-align: center; font: 800 15px/36px "Cantarell", "Segoe UI", sans-serif; letter-spacing: -.1px; padding: 0; border: 0; white-space: nowrap; }
+  #library .app[data-view="library"] .atab[data-v="library"], #library .app[data-view="settings"] .atab[data-v="settings"] { color: #c0b1fb; }
+  /* one colour bar under the open page that slides over to the other word and takes its width, like the app's */
+  #library .atabs { position: relative; }
+  #library .atab { height: 36px; border-radius: 10px; transition: color .2s, background-color .12s; }
+  #library .app[data-view="library"] .atab:not([data-v="library"]):hover, #library .app[data-view="settings"] .atab:not([data-v="settings"]):hover { background-color: rgba(245, 245, 247, .05); }
+  #library .atabs::after { content: ""; position: absolute; left: 0; top: 34px; width: var(--bw, 0px); height: 2px; border-radius: 1px; background: linear-gradient(90deg, #8b6cff, #4f7bff); transform: translateX(var(--bx, 0px)); }
+  #library .atabs.slide::after { transition: transform .24s cubic-bezier(.3, .7, .2, 1), width .24s cubic-bezier(.3, .7, .2, 1); }
+  @media (prefers-reduced-motion: reduce) { #library .atabs.slide::after, #library .atab { transition: none; } }
+  #library .arail .vset .alab { font-size: 11px; font-weight: 700; letter-spacing: 1px; padding: 14px 10px 6px; }
+  #library .arail .aset, #library .arail .aflt { height: 32px; box-sizing: border-box; padding: 0 12px; }
+  #library .arail .aset { border-radius: 0 10px 10px 0; }
+  #library .arail .asearch--set { height: 34px; box-sizing: border-box; border-radius: 10px; font-size: 12.5px; margin: 6px 0 2px; width: 100%; }
+  #library .asearch--set svg { width: 15px; height: 15px; }
+}
+/* the section grows with the preview at the app's real height instead of staying one screen high */
+@media (min-width: 1024px) {
+  html main > #library, html[data-zoom] main > #library, #library > .wrap { height: auto; max-height: none; }
+  #library .app.fill { min-height: 700px; flex: none; }
+}
+@media (min-width: 1024px) and (max-width: 1279px) { #library .atop .apill + .apill + .apill { display: none; } #library .atop .abtn { min-width: 0; } }
+
+/* the cards' buttons and the two menus, sizes from library.slint, theme.slint (CopyMenuBody) and cloud.slint */
+#library .mact { gap: 0; } #library .mact i { width: 30px; height: 30px; border-radius: 10px; } #library .mact svg { width: 16px; height: 16px; }
+#library .mcopy { border-radius: 10px; } #library .mcopy .mch { width: 20px; } #library .mcopy .mch svg { width: 11px; height: 11px; } #library .mstar svg { width: 18px; height: 18px; }
+#library .mmore { gap: 0; margin: 0; } #library .mmore > .mx { margin: 0; max-width: none; opacity: 1; }
+#library .mclip:hover .mmore, #library .mclip.menu .mmore { width: 90px; }
+#library .mmeta { padding: 8px; } #library .mmeta strong { font-size: 14px; font-weight: 600; } #library .mmeta small { font-size: 12.5px; color: var(--a-muted); }
+#library .mthumb b { font-size: 11px; font-weight: 600; } #library .mk { height: 18px; box-sizing: border-box; font-size: 10px; font-weight: 700; letter-spacing: .5px; line-height: 1; } #library .mk svg { width: 11px; height: 11px; }
+#library .agroup { font-size: 14px; font-weight: 600; } #library .aname { font-size: 15px; font-weight: 600; } #library .atool { font-size: 12.5px; }
+.mmenu { width: 310px; border-radius: 10px; padding: 6px; box-shadow: 0 14px 40px #000a; box-sizing: border-box; } .mmenu--copy { width: 300px; }
+.mmenu button { font-size: 14px; padding: 8px 10px; }
+.mhead { display: flex; gap: 10px; align-items: center; padding: 6px 6px 10px; } .mhead img { width: 64px; height: 36px; border-radius: 6px; object-fit: cover; flex: none; }
+.mhead span { min-width: 0; } .mhead b { display: block; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mhead small { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--a-dim); } .mhead small svg { width: 12px; height: 12px; }
+.mmenu .mlink { justify-content: center; width: calc(100% - 8px); margin: 0 4px; height: 36px; border-radius: 10px; font-weight: 600; color: #fff; background: linear-gradient(135deg, #735ad2, #6a4ad8 55%, #4366d1); }
+.mmenu .mlink:hover { background: linear-gradient(135deg, #8b6cff, #7c5cff 55%, #4f7bff); }
+.mexp { display: flex; align-items: center; gap: 2px; margin: 8px 4px 2px; padding: 3px; border-radius: 10px; border: 1px solid var(--a-line); font-size: 12.5px; color: var(--a-muted); }
+.mexp span { padding: 0 8px; color: var(--a-dim); } .mexp.mfit span { min-width: 66px; } .mexp i { flex: 1; font-style: normal; text-align: center; line-height: 24px; border-radius: 6px; padding: 0 4px; white-space: nowrap; cursor: pointer; } .mexp i.on { background: rgba(var(--accent-rgb), .2); color: #f5f5f7; font-weight: 600; }
+.mtitle { display: flex; align-items: center; justify-content: space-between; height: 34px; padding: 0 6px; } .mtitle b { font-size: 12.5px; font-weight: 600; } .mtitle small { font-size: 12.5px; color: var(--a-dim); }
+.mtiles { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; padding: 2px 2px 6px; }
+.mmenu .mtiles button { display: grid; grid-template-columns: 1fr auto; gap: 2px 6px; align-items: baseline; padding: 9px 10px; border: 1px solid #ffffff17; border-radius: 10px; }
+.mtiles span { font-size: 12.5px; color: var(--a-muted); } .mtiles b { grid-column: 1; font-size: 15px; font-weight: 700; white-space: nowrap; } .mmenu .mtiles em { font-style: normal; font-size: 10px; font-weight: 600; color: #a78bfa; }
+.mmenu .mtiles small { grid-column: 2; font-size: 11px; color: #a78bfa; } .mmenu .mtiles small.good { color: var(--a-ok); }
+.mmenu .mtiles .def { border-color: rgba(var(--accent-rgb), .6); background: rgba(var(--accent-rgb), .09); }
+.mown { display: flex; align-items: center; gap: 6px; height: 40px; box-sizing: border-box; border: 1px solid #ffffff17; border-radius: 10px; padding: 0 5px 0 10px; font-size: 12.5px; } .mown span { flex: 1; color: var(--a-muted); }
+.mown em { font-style: normal; font-weight: 600; width: 84px; box-sizing: border-box; text-align: right; padding: 0 9px; line-height: 28px; border-radius: 6px; background: #ffffff0f; } .mown small { color: var(--a-dim); font-weight: 400; }
+.mmenu .mown button { width: auto; height: 28px; padding: 0 12px; border-radius: 6px; font-size: 12.5px; font-weight: 600; background: rgba(var(--accent-rgb), .24); }
+/* narrow windows: slightly smaller buttons, so the star stays on the card */
+@media (max-width: 1279px) { #library .mact i { width: 26px; height: 28px; } #library .mcopy .mch { width: 18px; } #library .mclip:hover .mmore, #library .mclip.menu .mmore { width: 78px; } }
+
+/* icons: the app draws every line 1.8 px thick, whatever the icon's size */
+#library .app svg :is(path, rect, circle) { vector-effect: non-scaling-stroke; } #library .app .mch svg { stroke-width: 1.8; }
+/* the Discord line and the Settings groups' bands */
+.adisc { display: none; }
+@media (min-width: 1024px) {
+  /* the library's sidebar rows (app.slint NavBtn): 42 px, a 26 px tile, the number in the theme colour on the open one */
+  #library .app.fill { min-height: 800px; }
+  #library .arail { padding-bottom: 12px; }
+  #library .arail .vlib { gap: 2px; }
+  #library .arail .vlib .alab { display: flex; justify-content: space-between; align-items: center; padding: 22px 10px 6px 12px; margin: 0; line-height: 16.7px; } #library .arail .vlib .alab span { font-size: 15px; font-weight: 400; margin: 0; }
+  #library .arail .vlib .aflt { height: 42px; padding: 0 13px; gap: 13px; border-radius: 10px; border: 0; font-size: 15px; font-weight: 500; }
+  #library .arail .vlib .aflt.on { background: #f5f5f70d; } #library .aflt em { font-size: 12.5px; } #library .aflt.on em { color: #9d85ff; }
+  #library .arail .vlib .ati, #library .aflt u { width: 26px; height: 26px; border-radius: 6px; } #library .arail .vlib .ati { background: #f5f5f70f; color: var(--a-muted); }
+  #library .arail .vlib .on > .ati { background: rgba(var(--accent-rgb), .24); color: #9d85ff; } #library .aflt u { font-size: 12.5px; font-weight: 700; }
+  /* Settings: 34 px per row, each group on a band that fades out to the right */
+  #library .arail .vset { gap: 2px; flex: 1; }
+  #library .arail .vset .alab { margin: 12px 0 0; padding: 10px 10px 6px; border-radius: 10px 0 0 0; position: relative; }
+  #library .arail .vset .alab::before { content: ""; position: absolute; z-index: 0; left: 0; right: 0; top: 0; height: calc(100% + var(--n) * 34px + 4px); border-radius: 10px; background: linear-gradient(90deg, #f5f5f70a, transparent 95%); pointer-events: none; }
+  #library .vset .alab:nth-of-type(1) { --n: 5; } #library .vset .alab:nth-of-type(2) { --n: 2; } #library .vset .alab:nth-of-type(3) { --n: 3; }
+  #library .arail .vset .aset { padding: 0 12px; position: relative; }
+  #library .arail .vset .adisc { display: flex; align-items: center; gap: 10px; height: 40px; margin: auto -12px 0; padding: 0 16px 0 20px; border-top: 1px solid var(--a-line); font-size: 12.5px; color: var(--a-muted); cursor: pointer; }
+  #library .adisc:hover, #library .adisc:focus-visible { color: #f5f5f7; } #library .adisc svg { transition: color .12s; } #library .adisc:hover svg:first-child { color: #5865f2; } #library .adisc svg { width: 16px; height: 16px; fill: currentColor; stroke: none; } #library .adisc svg + svg, #library .adisc svg:last-child { margin-left: auto; width: 13px; height: 13px; fill: none; stroke: currentColor; }
+  /* the status card: its line runs edge to edge, the space as slanted ticks */
+  #library .astat { margin: 0 -12px; padding: 14px 26px 0; gap: 3px; } #library .arail .vlib + .vset + .astat { margin-top: auto; }
+  #library .app[data-view="settings"] .arail .vset + .astat { margin-top: 0; }
+  #library .apc { margin-top: 10px; gap: 10px; } #library .apc > small:first-child { color: var(--a-dim); }
+  #library .apc .abar { height: 12px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='12'%3E%3Cpath d='M3 0H6L3 12H0Z' fill='%23f5f5f7' fill-opacity='.1'/%3E%3C/svg%3E") 0 0 / 6px 12px repeat-x; border-radius: 0; }
+  #library .apc .abar i { width: 12px; height: 12px; border-radius: 0; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='12'%3E%3Cpath d='M3 0H6L3 12H0Z' fill='%237c5cff'/%3E%3C/svg%3E") 0 0 / 6px 12px repeat-x; }
+}
+/* the preview's hovers, as in the app. Settings rows: the glow comes in fast and fades out slowly, so moving down the list
+   leaves a soft trail; its line is a faint copy of the open row's */
+@media (min-width: 1024px) and (hover: hover) {
+  #library .arail .aset:not(.on) { transition: color .52s ease-out; }
+  #library .arail .aset:not(.on)::before { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0; transition: opacity .52s ease-out; background: linear-gradient(90deg, #f5f5f717, transparent); box-shadow: inset 2px 0 0 rgba(var(--accent-rgb), .4); }
+  #library .arail .aset:not(.on):hover { transition-duration: .07s; } #library .arail .aset:not(.on):hover::before { opacity: 1; transition-duration: .07s; }
+  #library .arail .vlib .aflt:not(.on) { transition: background-color .2s, color .2s; cursor: pointer; } #library .arail .vlib .aflt:not(.on):hover { background-color: #f5f5f709; }
+  #library .asearch { transition: border-color .12s; } #library .asearch:hover { border-color: #3a3a44; }
+  /* hotkeys: a faint box around the key caps, no key turns violet. The box is drawn outside, so nothing moves */
+  /* the app's HkBtn: a 10 px box under the mouse, made with padding (an outline's corner grew into a pill) */
+}
+/* a third row, cut off at the window's edge like a scrolled library */
+ #library .apc .abar i { display: block; }
+@media (min-width: 1024px) {  #library .app.fill { height: 800px; min-height: 0; overflow: hidden; } #library .amain { overflow: hidden; } }
+/* longer words in other languages */
+@media (min-width: 1024px) { html:not([lang="en"]) #library .atab { font-size: 14px; letter-spacing: -.3px; flex: 1 1 auto; } html:not([lang="en"]) #library .atabs { gap: 8px; } }
+/* Longer words in the top bar: at tablet-landscape width they ran into the language button. */
+@media (min-width: 1024px) and (max-width: 1119px) { html:not([lang="en"]) .nav__links { gap: 2px; } html:not([lang="en"]) .nav__link { font-size: 12.5px; padding-inline: 7px; } html:not([lang="en"]) .langbtn { padding: 0 4px; } html:not([lang="en"]) .langbtn span { display: none; } }
+
+/* long search words */
+.stx { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .asearch kbd { flex: none; }
+
+.vset[hidden] { display: none !important; }
+/* the fade at the bottom scrolls with a scrolling page and sat over its middle rows: none on the Settings pages */
+@media (min-width: 1024px) { #library .app[data-view="settings"] .amain::after { display: none; } }
+
+/* feature cards that play through what they show: the link turns into a clip, doubles are ticked and deleted, the caption comes when the playhead reaches it */
+@keyframes ec-ch-link { 0%, 5% { opacity: 0; } 7%, 97% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes ec-ch-embed { 0%, 17% { opacity: 0; transform: translateY(10px); } 23%, 96% { opacity: 1; transform: none; } 100% { opacity: 0; } }
+@keyframes ec-ch-btn { 0%, 36% { opacity: 1; transform: none; } 38% { opacity: 1; transform: scale(.88); } 42%, 100% { opacity: 0; transform: scale(1.1); } }
+@keyframes ec-ch-bar { 0%, 41% { transform: scaleX(0); } 94%, 100% { transform: scaleX(1); } }
+
+@keyframes ec-ed-cap { 0%, 25% { opacity: 0; transform: translateX(-50%) scale(.94); } 28%, 69% { opacity: 1; transform: translateX(-50%); } 71%, 100% { opacity: 0; transform: translateX(-50%); } }
+
+/* small laptops: the header's buttons sit closer, so a long language keeps its links clear of them */
+@media (min-width: 1024px) and (max-width: 1199px) {
+  .nav__actions { gap: 4px; }
+  .langbtn { padding: 0 8px; }
+  .langbtn span { display: none; }
+  /* which words fit is worked out in site.js (long languages drop Discord, then Support Echo) */
+  html:not([lang="en"]) .nav__link { padding: 0 6px; }
+  html:not([lang="en"]) .nav__link::before, html:not([lang="en"]) .nav__link[aria-current="page"]::after { left: 6px; right: 6px; }
+  .nav__bar { gap: var(--s-4); }
+}
+
+/* footer: five groups next to the name (shell.py) */
+.ec-fcols { display: grid; grid-template-columns: 1.6fr repeat(5, minmax(0, 1fr)); gap: var(--s-7) var(--gutter); }
+@media (max-width: 1023px) { .ec-fcols { grid-template-columns: repeat(3, minmax(0, 1fr)); } .ec-fcols > .stack-4 { grid-column: 1 / -1; } }
+@media (max-width: 639px) { .ec-fcols { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* homepage: one block per thing you do, as tall as what's in it */
+main > section.section.dx, main > section.section.dx-auto, html main > section.section.dx:not(.hero), html main > section.section.dx-auto:not(.hero) { height: auto; min-height: 0; padding: clamp(64px, 6.6vw, 104px) 0; border-top: 1px solid #ffffff0d; }
+main > section.section.dx > .wrap, main > section.section.dx-auto > .wrap { height: auto; }
+main > section.section.dx:not(.dx--w) > .wrap { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: clamp(32px, 5vw, 80px); align-items: center; }
+main > section.section.dx--flip:not(.dx--w) > .wrap { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); }
+.dx--flip .dx__t { order: 2; }
+.dx h2 { text-wrap: balance; }
+.dx__p { font-size: var(--t-lead); line-height: 1.5; color: #d6d6d6; margin: 18px 0 22px; max-width: 34em; }
+/* rows with a line above each, like in Echo's own settings */
+.dx__t ul { list-style: none; margin: 26px 0 0; padding: 0; border-bottom: 1px solid var(--line); max-width: 34em; }
+.dx__t li { padding: 13px 0; border-top: 1px solid var(--line); color: #d6d6d6; }
+.dx__s { min-width: 0; }
+.dx__app { border-radius: 20px; overflow: hidden; border: 1px solid var(--line-strong); box-shadow: 0 30px 80px #00000080; background: #0d0d10; }
+.dx__app:has(> img) { border-radius: 0; border-color: #323235; }
+.dx__app > img { display: block; width: 100%; height: auto; }
+.dx__all { margin: var(--s-7) 0 0; }
+#games h2 { margin-bottom: 0; }
+@media (max-width: 1100px) {
+  main > section.section.dx:not(.dx--w) > .wrap, main > section.section.dx--flip:not(.dx--w) > .wrap { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+  .dx--flip .dx__t { order: 0; }
+}
+
+/* the game cards, on the homepage and on the guides */
+.gd-games { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gutter); margin-top: var(--s-6); }
+.gd-game { position: relative; display: block; overflow: hidden; border-radius: var(--r-lg); aspect-ratio: 16 / 8.6; background: var(--p-surface); }
+.gd-game img { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform .3s; }
+.gd-game:hover img { transform: scale(1.03); }
+.gd-game::after { content: ""; position: absolute; inset: 0; background: linear-gradient(transparent 40%, #000d); }
+.gd-game b { position: absolute; z-index: 1; left: var(--s-5); bottom: var(--s-4); color: #fff; font: 500 18px/1.2 var(--font-display); }
+.gd-more { display: grid; align-content: center; gap: var(--s-2); padding: var(--s-5) var(--s-6); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--p-surface); }
+.gd-more b { font: 500 var(--t-card)/1.2 var(--font-display); }
+.gd-more p { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.gd-more a { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-strong); }
+@media (max-width: 1023px) { .gd-games { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 639px) { .gd-games { grid-template-columns: minmax(0, 1fr); } }
+
+/* in the phone menu the buttons sit at the bottom of the screen, so their lists open upwards, as wide as the bar */
+@media (max-width: 1023px) {
+  .nav.is-open :is(.langpick, .themepick) { position: static; }
+  .nav.is-open :is(.langpop, .themes) { top: auto; bottom: calc(100% + 8px); left: var(--gut); right: var(--gut); width: auto; max-height: calc(100vh - 220px); overflow-y: auto; }
+  .nav.is-open .langpop { grid-template-columns: repeat(3, minmax(0, 1fr)); max-height: calc(100dvh - 220px); }
+  .nav.is-open .langpop a { min-height: 44px; }
+}
+@media (max-width: 599px) {
+  .nav.is-open .langpop { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .nav.is-open .langpop a { gap: 8px; padding: 0 8px; }
+}
+/* no room for the tick next to "Português (Brasil)", the frame says it too */
+@media (max-width: 359px) {
+  .nav.is-open .langpop a::after { display: none; }
+}
+
+/* Quality's summary card, the preset cards and Appearance's theme cards in the preview (the app's hero, .qseg and theme
+   cards; 7 Dec 2026). The picked preset / theme only changes here. */
+/* the sidebar: an accent bar over three grey lines; two panels, each with a line along its bottom (accent, grey) */
+
+/* the library toolbar like the app's (7 Dec 2026): a taller search box, the grid / list choice in its own box between
+   two thin lines, bigger icons and words */
+@media (min-width: 1024px) {
+  #library .atool { gap: 16px; }
+  #library .atool .asearch { height: 36px; min-width: 250px; border-radius: 10px; padding: 0 6px 0 12px; gap: 8px; font-size: 14px; background: #ffffff08; }
+  #library .atool .asearch svg { width: 14px; height: 14px; } #library .atool .asearch kbd { font-size: 11px; padding: 2px 6px; }
+  #library .atool .aplain2 { gap: 7px; font-size: 14px; } #library .atool .aplain2 svg { width: 15px; height: 15px; }
+  #library .atool .aseg { position: relative; margin: 0 10px; padding: 3px; gap: 2px; border-radius: 10px; background: #ffffff08; }
+  #library .atool .aseg::before, #library .atool .aseg::after { content: ""; position: absolute; top: 7px; bottom: 7px; width: 1px; background: var(--a-line); }
+  #library .atool .aseg::before { left: -14px; } #library .atool .aseg::after { right: -14px; }
+  #library .atool .aseg i { width: 34px; height: 28px; border-radius: 6px; } #library .atool .aseg svg { width: 15px; height: 15px; }
+}
+
+/* ---------------------------------------------------------------- the Microsoft Store badge in the hero (12 Dec 2026)
+   One row: the big download, the other system's download as a link, the badge, all at the button's height (site.js
+   puts the Linux button first for Linux visitors; the badge stays last). With full words the row needs ~560 px, so from
+   1280 px the text column starts a grid column earlier and the h1 is 12 % smaller (below). Narrower, the badge wraps
+   to its own line on the same left edge. A Store install skips the "Windows protected your PC" step, and the badge
+   says Echo is a checked app. */
+.msb { display: inline-flex; align-items: center; gap: 10px; height: var(--btn-h); padding: 0 16px 0 13px; background: #000;
+  border: 1px solid #ffffff40; border-radius: 10px; color: #fff; text-decoration: none; transition: transform .15s, border-color .15s; }
+.msb:hover { transform: translateY(-1px); border-color: #ffffff80; color: #fff; }
+.msb:active { transform: translateY(0); }
+.msb svg { width: 21px; height: 21px; flex: none; }
+.msb span { display: flex; flex-direction: column; line-height: 1.05; font-family: "Segoe UI", var(--font-text); }
+.msb small { font-size: 11px; letter-spacing: .2px; color: #e6e6e6; }
+.msb b { font-size: 17px; font-weight: 600; letter-spacing: -.2px; }
+@media (min-width: 640px) {
+  /* the link between the button and the badge: plain underlined words with a little room either side, no pill on
+     hover */
+  html .hero__head .dl > .btn--secondary, html:not([data-motion="off"]) .hero__head .dl > .btn--secondary:is(:hover, :active) {
+    margin-left: 0; padding-inline: var(--s-3); background: none; border-color: transparent; transform: none;
+    text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--line-strong); }
+  html .hero__head .dl > .btn--secondary:hover { text-decoration-color: currentColor; }
+}
+@media (min-width: 1280px) {
+  html .hero--product:has(.hero__stage > :is([data-product], img, picture)) .hero__head .hero__lead,
+  html .hero--product:has(.hero__stage > :is([data-product], img, picture)) .hero__head > .btn-row { grid-column: 7 / -1; }
+  html .hero--product:has(.hero__stage > :is([data-product], img, picture)) .hero__head h1 { grid-column: 1 / span 6; font-size: calc(var(--ly-h1) * .88); }
+}
+@media (max-width: 639px) { .dl > .msb { width: 100%; justify-content: center; } }
+/* on a phone: the line above the button that sends the page to the PC (site.js); the front page's header is a grid */
+.dl-pc { grid-column: 1 / -1; }
+
+/* ---------------------------------------------------------------- Motion: what opens, closes, grows or changes place does it
+   in a moment instead of in one jump. Short, and off for people who asked for less motion.
+   Browsers that can't do a part of it show the end state at once. */
+@media (prefers-reduced-motion: no-preference) {
+  :root { interpolate-size: allow-keywords; }
+  /* a button or link changes colour under the mouse; :where = anything with a transition of its own keeps it */
+  :where(a, button, summary, input, textarea) { transition: background-color .12s, color .12s, border-color .12s, box-shadow .12s; }
+
+  /* a row of a menu lights up at once and goes out slower, as in Echo: with both at the same speed the light dipped
+     each time the mouse went from one row to the next, and that looked like a flicker (22 Dec 2026) */
+  html:root :is(.mb__menu, .ac__pop, .langpop, .themes, .cl-sug, .ddm) :is(a, button, label, li) { transition: background-color .16s, color .16s; }
+  html:root :is(.mb__menu, .ac__pop, .langpop, .themes, .cl-sug, .ddm) :is(a, button, label, li):hover { transition-duration: .07s; }
+
+  /* menus, lists and bars that are shown and hidden */
+  html:root :is(.mb__menu, .ac__pop, .langpop, .themes, .cl-sug, .cz-bar) { transition: opacity .15s, transform .18s cubic-bezier(.2, .8, .2, 1), display .18s allow-discrete; }
+  html:root :is(.mb__menu, .ac__pop, .langpop, .themes, .cl-sug)[hidden] { opacity: 0; transform: translateY(-6px); pointer-events: none; }
+  html:root :is(.mb__menu.up, .cz-bar)[hidden] { opacity: 0; transform: translateY(6px); }
+  @starting-style {
+    html:root :is(.mb__menu, .ac__pop, .langpop, .themes, .cl-sug) { opacity: 0; transform: translateY(-6px); }
+    html:root :is(.mb__menu.up, .cz-bar) { opacity: 0; transform: translateY(6px); }
+  }
+
+  /* dialogs, both ways: the scripts take a closed one out of the page a moment later */
+  html:root dialog { opacity: 0; transform: translateY(10px); transition: opacity .16s, transform .2s cubic-bezier(.2, .8, .2, 1), display .2s allow-discrete, overlay .2s allow-discrete; }
+  html:root dialog[open] { opacity: 1; transform: none; }
+  html:root dialog::backdrop { opacity: 0; transition: opacity .2s, display .2s allow-discrete, overlay .2s allow-discrete; }
+  html:root dialog[open]::backdrop { opacity: 1; }
+  @starting-style {
+    html:root dialog[open] { opacity: 0; transform: translateY(10px); }
+    html:root dialog[open]::backdrop { opacity: 0; }
+  }
+
+  /* boxes that open inside a page push the rest down instead of jumping in */
+  html:root :is(.ck-pick, .an .say, .lk-box) { overflow: clip; transition: height .22s cubic-bezier(.2, .8, .2, 1), opacity .18s, margin .22s, padding .22s, display .22s allow-discrete; }
+  html:root :is(.ck-pick[hidden], .an .say.bye, .lk-box[hidden]) { height: 0; opacity: 0; margin-block: 0; padding-block: 0; }
+  @starting-style { html:root :is(.ck-pick, .an .say, .lk-box) { height: 0; opacity: 0; margin-block: 0; padding-block: 0; } }
+
+  /* from page to page: the header stays, the rest changes over; on the Community page the part under the tabs comes up */
+  @view-transition { navigation: auto; }
+  .nav { view-transition-name: site-nav; }
+  /* a piece with such a name hides the page from its own menus' blur: without it while one is open (23 Dec 2026) */
+  .nav:has(:is(.ac__pop, .langpop, .themes):not([hidden])) { view-transition-name: none; }
+  ::view-transition-group(*) { animation-duration: .2s; } ::view-transition-old(*), ::view-transition-new(*) { animation-duration: .2s; }
+  ::view-transition-old(site-nav) { display: none; } ::view-transition-new(site-nav), ::view-transition-group(site-nav) { animation: none; }
+  ::view-transition-group(site-nav) { z-index: 9; }
+  .cl-in { view-transition-name: cl-in; }
+  ::view-transition-group(cl-in) { animation: none; }
+  ::view-transition-old(cl-in) { animation: go-out .09s ease-in both; } ::view-transition-new(cl-in) { animation: come-up .24s cubic-bezier(.2, .8, .2, 1) both; }
+  /* a list that changes its order (echoFlow in ask.js): only its rows move, the page itself stays live */
+  .flow { view-transition-name: none; }
+  @keyframes come-up { from { opacity: 0; transform: translateY(10px); } } @keyframes go-out { to { opacity: 0; } }
+}
+/* 21 Dec 2026: the small buttons that changed colour at once on hover fade like the rest (150 ms, the app's fade) */
+.themebtn, .langbtn, .themes button, .mact i, .mmenu button, .mmenu .mlink { transition: background-color .15s ease, color .15s ease, border-color .15s ease; }
+@media (prefers-reduced-motion: reduce) { .themebtn, .langbtn, .themes button, .mact i, .mmenu button, .mmenu .mlink { transition: none; } }
+
+/* the account button in the header, here as well as in account.js: site.js draws it at once from the last answer,
+   before account.js has loaded, so it has its look from the first frame (21 Dec 2026) */
+.ac { position: relative; flex: none; }
+header .bar > .ac { margin-left: auto; }
+.ac > a, .ac > button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: none; color: #c4c4c4; cursor: pointer; font: inherit; }
+.ac i { position: relative; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; color: #fff; font-style: normal; font-size: 14px; font-weight: 500; }
+.ac i img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }

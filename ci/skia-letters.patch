@@ -1,0 +1,93 @@
+Slint draws letters with grey edges only, also with Skia. Skia can smooth them in colour like other Windows programs (ClearType);
+it has to be told the order of a screen's colours, once per window, and per font. Echo decides when (prototype-native/src/engine.rs).
+no-compile: a Skia file that doesn't fit stops the build; without it the whole of Skia would be fetched, unchecked, and compiled.
+26 Dec 2026: Skia is told that mpv used OpenGL too (reset), asks Windows for OpenGL in the order the other engine does (WGL first),
+and keeps at most 96 MB of pictures. ECHO_TEST_SKIA is for engback.rs.
+For i-slint-renderer-skia, applied by ci/skia.sh (23 Dec 2026).
+
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -132,7 +132,7 @@
+ 
+ [dependencies.skia-safe]
+ version = "0.153.3"
+-features = ["gl"]
++features = ["gl", "no-compile"]
+ 
+ [dependencies.spin_on]
+ version = "0.1"
+--- a/itemrenderer.rs
++++ b/itemrenderer.rs
+@@ -1100,6 +1100,9 @@
+         };
+         let mut font = skia_safe::Font::from_typeface(type_face, font_size.get());
+         font.set_subpixel(true);
++        if crate::coloured_letters() {
++            font.set_edging(skia_safe::font::Edging::SubpixelAntiAlias);
++        }
+ 
+         let (glyph_ids, glyph_positions): (Vec<_>, Vec<_>) = glyphs_it
+             .into_iter()
+--- a/lib.rs
++++ b/lib.rs
+@@ -861,6 +861,10 @@
+                         callback.notify(RenderingState::BeforeRendering, &api)
+                     })
+                 }
++                // Echo: mpv drew in there with the same OpenGL. Skia must not take its own settings for still set
++                if let Some(ctx) = gr_context.as_mut() {
++                    ctx.reset(None);
++                }
+             }
+ 
+             for (component, origin) in components {
+@@ -1140,3 +1144,14 @@
+         )
+     }
+ }
++
++/// Echo: letters smoothed in colour (red, green, blue side by side), when Echo asks for it at start (its engine.rs)
++pub(crate) fn coloured_letters() -> bool {
++    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *ON.get_or_init(|| std::env::var_os("ECHO_COLOURED_LETTERS").is_some_and(|v| v == "1"))
++}
++
++pub(crate) fn lcd_props() -> skia_safe::SurfaceProps {
++    let g = if coloured_letters() { skia_safe::PixelGeometry::RGBH } else { skia_safe::PixelGeometry::Unknown };
++    skia_safe::SurfaceProps::new(Default::default(), g)
++}
+--- a/opengl_surface.rs
++++ b/opengl_surface.rs
+@@ -281,6 +281,14 @@
+             skia_safe::gpu::direct_contexts::make_gl(gl_interface, None).ok_or_else(|| {
+                 "Skia Renderer: Internal Error: Could not create Skia Direct Context from GL interface".to_string()
+             })?;
++        // Echo: pictures nobody shows any more take 96 MB of the graphics card at most, a game runs next to it
++        gr_context.set_resource_cache_limit(96 << 20);
++        // Echo's test hook for the way back to the other engine (its engback.rs)
++        match std::env::var("ECHO_TEST_SKIA").as_deref() {
++            Ok("refuse") => return Err("a test: Skia doesn't start".to_string().into()),
++            Ok("crash") => std::process::abort(),
++            _ => {}
++        }
+ 
+         let width: i32 = size.width.try_into().map_err(|e| {
+                 format!("Attempting to create window surface with width that doesn't fit into non-zero i32: {e}")
+@@ -330,7 +338,7 @@
+             } else if #[cfg(not(target_family = "windows"))] {
+                 let display_api_preference = glutin::display::DisplayApiPreference::Egl;
+             } else {
+-                let display_api_preference = glutin::display::DisplayApiPreference::EglThenWgl(Some(_window_handle.as_raw()));
++                let display_api_preference = glutin::display::DisplayApiPreference::WglThenEgl(Some(_window_handle.as_raw()));
+             }
+         }
+ 
+@@ -494,7 +502,7 @@
+             skia_safe::gpu::SurfaceOrigin::BottomLeft,
+             skia_safe::ColorType::RGBA8888,
+             crate::attachment_color_space(crate::TextureEncoding::Unorm),
+-            None,
++            Some(&crate::lcd_props()),
+         ) {
+             Some(surface) => Ok(surface),
+             None => {

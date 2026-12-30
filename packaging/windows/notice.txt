@@ -1,0 +1,13 @@
+HussEcho - records the last moments of your games and saves them as clips.
+
+HussEcho is Huss's own version of the free, open-source clip recorder Echo (https://github.com/Resister0/echoclip). It is not made or supported by the makers of Echo.
+
+PRIVACY
+Your clips and settings stay on this PC. HussEcho sends nothing to the original app's servers and has no accounts, no tracking and no automatic updates. Clips are only copied somewhere else if you connect a cloud or folder of your own.
+
+LICENCE
+Free software under the GNU General Public License, version 3 or later. You may use, share and change it under that licence. It comes with NO WARRANTY. The full text is in LICENSE.txt in the install folder.
+
+It comes with FFmpeg (ffmpeg.org), mpv (mpv.io), rclone (rclone.org) and the Vulkan loader (LunarG), unchanged.
+
+You can remove it at any time in Windows Settings > Apps.

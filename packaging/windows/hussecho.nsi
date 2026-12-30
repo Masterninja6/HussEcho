@@ -1,0 +1,143 @@
+; HussEcho's installer: for the current user, no admin. Its own folder and its own entry in Windows' list of apps, so it never
+; touches an installed original Echo. Build: packaging/windows/build.sh. Silent: /S, without shortcuts: /NOSHORTCUTS, folder: /D=
+Unicode true
+ManifestDPIAware true
+RequestExecutionLevel user
+!ifdef FAST
+  SetCompress off
+!else
+  SetCompressor /SOLID lzma
+  SetCompressorDictSize 64
+!endif
+!include MUI2.nsh
+!include LogicLib.nsh
+!include FileFunc.nsh
+!include x64.nsh
+!include WinVer.nsh
+!include StrFunc.nsh
+${Using:StrFunc} UnStrStr
+
+!define NAME "HussEcho"
+!define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}"
+!define RUNKEY "Software\Microsoft\Windows\CurrentVersion\Run"
+
+Name "${NAME}"
+OutFile "${OUT}"
+InstallDir "$LOCALAPPDATA\${NAME}"
+InstallDirRegKey HKCU "Software\${NAME}" "Folder"
+BrandingText "${NAME} ${VERSION}"
+VIProductVersion "${VERSION}.0"
+VIAddVersionKey "ProductName" "${NAME}"
+VIAddVersionKey "FileDescription" "${NAME} Setup"
+VIAddVersionKey "CompanyName" "Huss"
+VIAddVersionKey "LegalCopyright" "GPL-3.0-or-later"
+VIAddVersionKey "FileVersion" "${VERSION}"
+VIAddVersionKey "ProductVersion" "${VERSION}"
+
+!define MUI_ICON "${ROOT}\prototype-native\echo.ico"
+!define MUI_UNICON "${ROOT}\prototype-native\echo.ico"
+!define MUI_ABORTWARNING
+!define MUI_FINISHPAGE_RUN "$INSTDIR\EchoClip.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "Start HussEcho"
+!insertmacro MUI_PAGE_LICENSE "${ROOT}\packaging\windows\notice.txt"
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "English"
+
+; a program's file can't be opened for writing while it runs
+!macro WaitClosed UN
+Function ${UN}WaitClosed
+  again:
+  IfFileExists "$INSTDIR\EchoClip.exe" 0 free
+  ClearErrors
+  FileOpen $0 "$INSTDIR\EchoClip.exe" a
+  IfErrors 0 close
+  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "HussEcho is running. Right-click its icon next to the clock, choose Quit, then click Retry." /SD IDCANCEL IDRETRY again
+  SetErrorLevel 2
+  Abort
+  close:
+  FileClose $0
+  free:
+  ClearErrors
+FunctionEnd
+!macroend
+!insertmacro WaitClosed ""
+!insertmacro WaitClosed "un."
+
+Function .onInit
+  ${IfNot} ${RunningX64}
+  ${OrIfNot} ${AtLeastWin10}
+    MessageBox MB_OK|MB_ICONSTOP "HussEcho needs 64-bit Windows 10 or 11." /SD IDOK
+    Abort
+  ${EndIf}
+FunctionEnd
+
+Section "Install"
+  Call WaitClosed
+  SetOutPath "$INSTDIR"
+  AllowSkipFiles off
+  File "${STAGE}\EchoClip.exe"
+  File "${STAGE}\libmpv-2.dll"
+  File "/oname=LICENSE.txt" "${ROOT}\LICENSE"
+  SetOutPath "$INSTDIR\tools"
+  File "${STAGE}\tools\*.exe"
+  SetOutPath "$INSTDIR\vulkan"
+  File "${STAGE}\vulkan\*.*"
+  SetOutPath "$INSTDIR"
+  WriteUninstaller "$INSTDIR\uninstall.exe"
+
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/NOSHORTCUTS" $1
+  ${If} ${Errors}
+    CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\EchoClip.exe"
+    CreateShortcut "$DESKTOP\${NAME}.lnk" "$INSTDIR\EchoClip.exe"
+    WriteRegDWORD HKCU "Software\${NAME}" "Shortcuts" 1
+  ${EndIf}
+  WriteRegStr HKCU "Software\${NAME}" "Folder" "$INSTDIR"
+  WriteRegStr HKCU "${UNKEY}" "DisplayName" "${NAME}"
+  WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\EchoClip.exe"
+  WriteRegStr HKCU "${UNKEY}" "Publisher" "Huss"
+  WriteRegStr HKCU "${UNKEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "${UNKEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
+  WriteRegStr HKCU "${UNKEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
+  WriteRegDWORD HKCU "${UNKEY}" "NoModify" 1
+  WriteRegDWORD HKCU "${UNKEY}" "NoRepair" 1
+  ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
+  WriteRegDWORD HKCU "${UNKEY}" "EstimatedSize" $0
+SectionEnd
+
+; clips and settings stay
+Section "Uninstall"
+  Call un.WaitClosed
+  ; "Start with Windows" is written by the app; only this copy's own entry goes
+  ReadRegStr $0 HKCU "${RUNKEY}" "Echo"
+  ${UnStrStr} $1 $0 "$INSTDIR\"
+  ${If} $1 != ""
+    DeleteRegValue HKCU "${RUNKEY}" "Echo"
+  ${EndIf}
+  ReadRegDWORD $0 HKCU "Software\${NAME}" "Shortcuts"
+  ${If} $0 = 1
+    Delete "$SMPROGRAMS\${NAME}.lnk"
+    Delete "$DESKTOP\${NAME}.lnk"
+  ${EndIf}
+  Delete "$INSTDIR\EchoClip.exe"
+  Delete "$INSTDIR\libmpv-2.dll"
+  Delete "$INSTDIR\LICENSE.txt"
+  Delete "$INSTDIR\proto.log"
+  Delete "$INSTDIR\tools\ffmpeg.exe"
+  Delete "$INSTDIR\tools\ffprobe.exe"
+  Delete "$INSTDIR\tools\rclone.exe"
+  Delete "$INSTDIR\vulkan\vulkan-1.dll"
+  Delete "$INSTDIR\vulkan\VulkanRT-License.txt"
+  Delete "$INSTDIR\uninstall.exe"
+  RMDir "$INSTDIR\tools"
+  RMDir "$INSTDIR\vulkan"
+  RMDir "$INSTDIR"
+  DeleteRegKey HKCU "${UNKEY}"
+  DeleteRegKey HKCU "Software\${NAME}"
+SectionEnd

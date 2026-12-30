@@ -1,0 +1,196 @@
+// The monitors, laid out like in Windows' display settings: next to a clip of several monitors to pick the one to see (pl_mons.rs),
+// and in the title bar's recording menu to pick the ones to record (screens.rs).
+import { T, MenuIn, Btn } from "theme.slint";
+import { Tr } from "i18n.slint";
+
+// x, y, w, h: its place in a map that is Mons.map-w wide
+export struct MonBox { x: float, y: float, w: float, h: float, num: string, name: string, model: string, id: string, on: bool, pic: image }
+
+export global Mons {
+    in-out property <[MonBox]> boxes;   // empty for a clip with one picture
+    in-out property <bool> all;
+    in-out property <bool> changed;     // a view was picked: Save has something to do
+    in property <float> map-w: 240;
+    in property <float> map-h: 190;     // the most
+    in-out property <float> used-h;     // what the map takes of it
+    in-out property <string> copy-size; // what a copy of the picked monitors takes ("" = one picture)
+    in-out property <bool> copy-about;  // the most it can take: they are made into one picture
+    callback pick(int, bool);           // monitor (-1 = all), with the others
+    callback save();
+    callback copy();
+}
+
+export component MonTile inherits Rectangle {
+    in property <MonBox> b;
+    in property <bool> tick-only;       // the whole box is the tick (recording menu)
+    callback picked(bool);
+    callback renumber();
+    property <bool> lit: ta.has-hover || tk.has-hover;
+    clip: true;
+    border-radius: 6px;
+    border-width: root.b.on ? 2px : 1px;
+    border-color: root.b.on ? T.accent : T.text.with-alpha(root.lit ? 0.4 : 0.2);
+    background: root.b.on ? T.accent.with-alpha(0.24) : T.text.with-alpha(root.lit ? 0.12 : 0.06);
+    if root.b.pic.width > 0: Image {
+        x: 2px;
+        y: 2px;
+        width: parent.width - 4px;
+        height: parent.height - 4px;
+        source: root.b.pic;
+        image-fit: cover;
+        opacity: root.b.on ? 1 : 0.35;
+    }
+    if root.b.pic.width > 0: Rectangle {
+        y: parent.height - self.height - 2px;
+        x: 2px;
+        width: parent.width - 4px;
+        height: min(40px, parent.height - 4px);
+        background: @linear-gradient(180deg, #00000000 0%, #000000d0 70%);
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.picked(root.tick-only); }
+        pointer-event(e) => { if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) { root.renumber(); } }
+    }
+    property <bool> pic: root.b.pic.width > 0;
+    property <bool> wide: root.width >= 92px;
+    VerticalLayout {
+        alignment: root.pic ? end : center;
+        padding: 5px;
+        spacing: 0px;
+        Text {
+            text: root.b.num == "" ? Tr.t(root.b.name) : root.wide ? Tr.t("Monitor") + " " + root.b.num : root.b.num;
+            font-size: root.wide || root.b.num == "" ? T.fs-s : T.fs-l;
+            font-weight: 700;
+            color: root.pic ? #ffffff : T.text;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        if root.height >= 44px: Text {
+            text: root.b.model;
+            font-size: T.fs-xs;
+            color: root.pic ? #ffffffcc : T.muted;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+    // the tick: this one together with the others
+    Rectangle {
+        x: root.width - 22px;
+        y: 4px;
+        width: 18px;
+        height: 18px;
+        border-radius: 5px;
+        border-width: 1px;
+        border-color: root.b.on ? T.accent : root.pic ? #ffffffb0 : T.text.with-alpha(tk.has-hover ? 0.7 : 0.4);
+        background: root.b.on ? T.accent : root.pic ? #00000080 : T.panel.with-alpha(0.7);
+        if root.b.on: Path {
+            x: 4px;
+            y: 4px;
+            width: 10px;
+            height: 10px;
+            viewbox-width: 10;
+            viewbox-height: 10;
+            commands: "M1.5 5.2 L4 7.7 L8.6 2.4";
+            stroke: T.on-accent;
+            stroke-width: 1.8px;
+        }
+    }
+    tk := TouchArea {
+        x: root.width - 28px;
+        y: 0;
+        width: 28px;
+        height: 26px;
+        mouse-cursor: pointer;
+        clicked => { root.picked(true); }
+    }
+}
+
+export component MonMap inherits Rectangle {
+    in property <[MonBox]> boxes;
+    in property <float> used-h;
+    in property <bool> tick-only;
+    callback picked(int, bool);
+    callback renumber(int);
+    property <length> k: root.width / Mons.map-w;
+    height: root.used-h * root.k;
+    for b[i] in root.boxes: MonTile {
+        x: b.x * root.k + 1.5px;
+        y: b.y * root.k + 1.5px;
+        width: max(10px, b.w * root.k - 3px);
+        height: max(10px, b.h * root.k - 3px);
+        b: b;
+        tick-only: root.tick-only;
+        picked(add) => { root.picked(i, add); }
+        renumber => { root.renumber(i); }
+    }
+}
+
+component AllBtn inherits Rectangle {
+    width: t.preferred-width;
+    height: 20px;
+    ta := TouchArea { mouse-cursor: pointer; clicked => { Mons.pick(-1, true); } }
+    t := Text { text: Tr.t("Show all"); font-size: T.fs-s; font-weight: 600 + T.fw; color: ta.has-hover ? T.text : T.accent2; vertical-alignment: center; }
+}
+
+// the map with Save and Save copy under it, once a view is picked
+export component MonView inherits VerticalLayout {
+    in property <bool> busy;
+    in property <bool> buttons: true;   // the Trim bar has its own
+    spacing: 9px;
+    HorizontalLayout {
+        height: 20px;
+        spacing: 8px;
+        Text { text: Tr.t("Monitors"); font-size: T.fs-s; font-weight: 600 + T.fw; color: T.text; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
+        if !Mons.all: AllBtn { }
+    }
+    MonMap { boxes: Mons.boxes; used-h: Mons.used-h; picked(i, add) => { Mons.pick(i, add); } }
+    if root.buttons && Mons.changed: HorizontalLayout {
+        spacing: 6px;
+        alignment: end;
+        Btn { small: true; primary: true; enabled: !root.busy; text: Tr.t("Save"); tip: Tr.t("Keep only this view in the clip"); clicked => { Mons.save(); } }
+        Btn { small: true; enabled: !root.busy; text: Tr.t(root.busy ? "Saving…" : "Save copy"); tip: Tr.t("This view as a new clip, this one stays as it is"); clicked => { Mons.copy(); } }
+    }
+}
+
+component MonMenu inherits MenuIn {
+    in property <bool> busy;
+    in property <bool> buttons;
+    width: 300px;
+    height: l.preferred-height;
+    background: T.panel;
+    border-radius: T.r-l;
+    border-width: 1phx;
+    border-color: T.line;
+    drop-shadow-blur: 40px;
+    drop-shadow-offset-y: 14px;
+    drop-shadow-color: #000000aa;
+    TouchArea { }
+    l := VerticalLayout {
+        padding: 14px;
+        MonView { busy: root.busy; buttons: root.buttons; }
+    }
+}
+
+// in the player's bar when the panel next to the video isn't there
+export component MonBtn inherits Rectangle {
+    in property <bool> busy;
+    in property <bool> buttons;
+    width: b.width;
+    b := Btn {
+        y: 3px;
+        small: true;
+        active: Mons.changed;
+        icon: "M3.5 5h17v11h-17z M9 20h6 M12 16v4";
+        tip: Tr.t("Monitors");
+        clicked => { pop.show(); }
+    }
+    pop := PopupWindow {
+        x: (root.width - self.width) / 2;
+        y: - self.height - 10px;
+        width: m.width;
+        height: m.height;
+        close-policy: close-on-click-outside;
+        m := MonMenu { busy: root.busy; buttons: root.buttons; }
+    }
+}

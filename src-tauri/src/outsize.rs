@@ -1,0 +1,80 @@
+//! The size Echo records at on Windows: the screen, shrunk to the chosen height, and never wider or taller than the
+//! graphics card's encoder takes. H.264 stops at 4096 pixels on NVIDIA, AMD and Intel: a 5120x1440 monitor failed every
+//! hardware mode and ended on the slow software encoder (an RTX 4090, Dec 2026). HEVC and AV1 go up to 8192.
+
+use std::sync::Mutex;
+
+/// size, chosen height, format
+type Shape = ((u32, u32), u32, String);
+/// (the last capture's, the one a running Record keeps)
+static SHAPE: Mutex<(Option<Shape>, Option<Shape>)> = Mutex::new((None, None));
+
+/// The recorder starts. While a Record runs (`record`) its pictures keep their size, also when the game's new window or the screen has
+/// another one: the pieces are joined into one file without encoding them again, and that file has one size
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn starts(record: bool) {
+    let mut s = SHAPE.lock().unwrap_or_else(|e| e.into_inner());
+    s.1 = if record { s.1.take().or_else(|| s.0.clone()) } else { None };
+}
+
+/// The size a capture records at: `size`, or the running Record's when it was made with the same settings
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn same(size: (u32, u32), (target_h, codec): (u32, &str)) -> (u32, u32) {
+    let mut s = SHAPE.lock().unwrap_or_else(|e| e.into_inner());
+    let size = s.1.as_ref().filter(|k| k.1 == target_h && k.2 == codec).map_or(size, |k| k.0);
+    s.0 = Some((size, target_h, codec.into()));
+    size
+}
+
+/// (width, height) to record at, both even. `target_h` 0 = the screen's own height.
+pub fn out_size(width: u32, height: u32, target_h: u32, codec: &str) -> (u32, u32) {
+    let (mut w, mut h) = if target_h == 0 || target_h >= height {
+        (width, height)
+    } else {
+        ((width as u64 * target_h as u64 / height.max(1) as u64) as u32, target_h)
+    };
+    let most = if codec == "hevc" || codec == "av1" { 8192 } else { 4096 };
+    if w > most || h > most {
+        // shrink both sides by the same amount, so the picture keeps its shape
+        let (sw, sh) = (w as u64, h as u64);
+        if sw >= sh {
+            h = (sh * most as u64 / sw) as u32;
+            w = most;
+        } else {
+            w = (sw * most as u64 / sh) as u32;
+            h = most;
+        }
+    }
+    (w & !1, h & !1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_record_keeps_its_size_over_the_games_new_window() {
+        starts(false);
+        assert_eq!(same((1280, 720), (0, "h264")), (1280, 720));
+        starts(true);
+        assert_eq!(same((1920, 1080), (0, "h264")), (1280, 720), "full screen now");
+        starts(true);
+        assert_eq!(same((1600, 900), (0, "h264")), (1280, 720), "and a third one");
+        assert_eq!(same((1280, 720), (720, "h264")), (1280, 720), "the processor's own height counts for itself");
+        assert_eq!(same((1920, 1080), (0, "hevc")), (1920, 1080), "another format can't be joined anyway");
+        starts(false);
+        assert_eq!(same((1920, 1080), (0, "h264")), (1920, 1080), "the Record is over");
+    }
+
+    #[test]
+    fn sizes() {
+        assert_eq!(out_size(1920, 1080, 0, "h264"), (1920, 1080));
+        assert_eq!(out_size(2560, 1440, 1080, "h264"), (1920, 1080));
+        assert_eq!(out_size(1921, 1081, 0, "h264"), (1920, 1080), "even");
+        assert_eq!(out_size(5120, 1440, 0, "h264"), (4096, 1152), "too wide for H.264");
+        assert_eq!(out_size(5120, 1440, 0, "hevc"), (5120, 1440));
+        assert_eq!(out_size(5120, 1440, 1080, "h264"), (3840, 1080), "already fits");
+        assert_eq!(out_size(7680, 2160, 0, "av1"), (7680, 2160));
+        assert_eq!(out_size(1440, 5120, 0, "h264"), (1152, 4096), "a monitor standing on its side");
+    }
+}

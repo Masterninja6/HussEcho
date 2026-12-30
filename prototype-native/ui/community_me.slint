@@ -1,0 +1,117 @@
+// The last row of the sidebar: my picture and name on the left, the gear for Settings on the right. With Community on a click on me opens the
+// menu: my page, Activity, my links, the account and signing out. Without a profile it's a plain person. A dot says that Activity has something new.
+import { T, MenuIn, Ic, Icon, TipArea } from "theme.slint";
+import { Tr } from "i18n.slint";
+import { CtxRow } from "ctxmenu.slint";
+import { EdgeLight } from "edgelight.slint";
+import { Co, CoFace } from "community_parts.slint";
+import { MeIc } from "me_icons.slint";
+import { Md } from "mod_box.slint";
+
+// An icon the way the sidebar draws them: the outline and a part that is softly filled
+component SideIcon inherits Rectangle {
+    in property <string> icon;
+    in property <string> fill-icon;
+    in property <color> ink;
+    in property <bool> on;
+    width: 20px;
+    height: 20px;
+    Path {
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.fill-icon;
+        fill-rule: evenodd;
+        fill: root.ink.with-alpha(root.on ? 0.5 : 0);   // an outline like the icons in the rows above, filled while its page is open
+        stroke-width: 0px;
+    }
+    Icon { commands: root.icon; stroke: root.ink; stroke-width: 1.6px; }
+}
+
+// drawings from the shared icon list (account, so-gear, tc-bell, sign-out)
+export component SideMe inherits Rectangle {
+    in property <bool> community;     // the menu, the picture and the dot are Community's
+    in property <bool> signed;        // to Echo Cloud, with Community off
+    in property <bool> settings-on;   // Settings is open
+    in property <bool> own;           // HussEcho: whose app this is, no account
+    callback open;
+    callback settings;
+    property <bool> known: root.community && Co.signed && Co.me.name != "";
+    height: 32px;
+    // both 2 px down: halfway between the ticks above and the window's edge
+    me := Rectangle {
+        x: 0;
+        y: 2px;
+        width: min(parent.width - 44px, line.preferred-width);
+        // no box under the mouse: the icon and the word fade up together, like the rows above
+        property <color> word: ta.has-hover ? T.text.mix(T.muted, 0.65) : T.muted;
+        animate word { duration: 240ms; easing: ease-out; enabled: T.motion && !T.rgb-live; }
+        property <color> ink: ta.has-hover ? T.text.mix(T.muted, 0.65) : T.muted.mix(T.dim, 0.6);
+        animate ink { duration: 240ms; easing: ease-out; enabled: T.motion && !T.rgb-live; }
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { if (!root.community) { root.open(); } else if (Co.signed) { menu.show(); Co.act("warm", ""); } else { Co.act("signin", ""); } }
+        }
+        line := HorizontalLayout {
+            padding-right: 6px;
+            spacing: 10px;
+            Rectangle {
+                width: root.known ? 24px : 18px;
+                if root.known: CoFace { width: 24px; by: Co.me; bare: true; }   // the ring drew the eye here on every page
+                if !root.known: SideIcon { x: -3px; icon: MeIc.person; fill-icon: MeIc.person; ink: me.ink; }
+                if root.community && Co.signed && Co.bell: Rectangle {
+                    x: parent.width - 8px;
+                    y: 3px;
+                    width: 10px;
+                    height: 10px;
+                    border-radius: self.height / 2;
+                    background: T.bg;
+                    Rectangle { width: 6px; height: 6px; border-radius: self.height / 2; background: T.accent2; }
+                }
+            }
+            Text {
+                text: root.own ? "Me " : root.known ? Co.me.name : (root.community ? Co.signed : root.signed) ? Tr.t("Echo Profile") : Tr.t("Sign in");
+                font-size: T.fs-m;
+                font-weight: 500 + T.fw;
+                color: me.word;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+    gear := Rectangle {
+        x: parent.width - self.width + 6px;
+        y: 2px;
+        width: 32px;
+        property <color> ink: root.settings-on ? T.accent-text : ga.has-hover ? T.text.mix(T.muted, 0.65) : T.muted.mix(T.dim, 0.6);
+        animate ink { duration: 240ms; easing: ease-out; enabled: T.motion && !T.rgb-live; }
+        SideIcon { icon: Ic.gear; fill-icon: Ic.gear; ink: gear.ink; on: root.settings-on; }
+        ga := TouchArea { mouse-cursor: pointer; clicked => { root.settings(); } }
+        TipArea { text: Tr.t("Settings"); hover: ga.has-hover; above: true; }
+    }
+    menu := PopupWindow {
+        x: 0;
+        y: -self.height - 6px;
+        width: box.width;
+        height: box.height;
+        close-policy: close-on-click-outside;
+        box := MenuIn {
+            width: clamp(rows.preferred-width, 210px, 340px);
+            height: rows.preferred-height;
+            background: T.panel;
+            border-radius: T.r-m;
+            border-width: 1phx;
+            border-color: T.line;
+            EdgeLight { radius: T.r-m; panel: T.panel; accent: T.accent; }
+            rows := VerticalLayout {
+                padding: 5px;
+                CtxRow { icon: MeIc.person; text: Co.me.name == "" ? Tr.t("Make my profile") : Tr.t("Your profile"); clicked => { menu.close(); Co.act("me", ""); } }
+                CtxRow { icon: MeIc.bell; text: Tr.t("Activity"); right: Co.bell ? "•" : ""; clicked => { menu.close(); Co.act("open", "news"); } }
+                CtxRow { icon: Ic.link; text: Tr.t("My links"); clicked => { menu.close(); Co.act("links", ""); } }
+                if Co.invites: CtxRow { icon: MeIc.invite; text: Tr.t("Invite a friend"); clicked => { menu.close(); Co.act("invite", ""); } }
+                CtxRow { icon: Ic.cloud; text: Tr.t("Account and plan"); clicked => { menu.close(); Co.act("account", ""); } }
+                if Md.on: CtxRow { icon: MeIc.team; text: Tr.t("Moderation"); right: Md.reports; clicked => { menu.close(); Md.act("page", ""); } }
+                CtxRow { icon: MeIc.leave; text: Tr.t("Sign out"); clicked => { menu.close(); Co.act("signout", ""); } }
+            }
+        }
+    }
+}

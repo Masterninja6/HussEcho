@@ -1,0 +1,135 @@
+// Echo's sidebar update card (#updcard): "Update ready" before an update, "Updated to Echo X" (What's new) once after
+// it. Look-only in the prototype: the notes come from Echo's CHANGELOG.md (the real port asks echoclip.link like Echo).
+import { T, Btn } from "theme.slint";
+import { Tr } from "i18n.slint"; // app languages (src/i18n.rs)
+
+export struct UpdOld {
+    v: string,
+    notes: string,
+}
+
+export global Upd {
+    in-out property <bool> on;
+    in-out property <string> title;          // "Update ready" / "Updated to Echo 1.0.70"
+    in-out property <string> text;           // #updtext (max 4 lines)
+    in-out property <string> btn;            // "Restart Echo" / "Got it"
+    in-out property <bool> primary;
+    in-out property <string> more;           // the link under the text ("" = none)
+    in-out property <[UpdOld]> older;        // shown after the link is clicked
+    in-out property <string> all;            // the link after the older list
+    in-out property <bool> older-on;
+    in-out property <bool> busy;             // "Updating…" - the button does nothing until it fails
+    callback clicked();
+    callback all-clicked();
+}
+
+component UpdLink inherits Text {
+    callback clicked;
+    font-size: T.fs-s;
+    color: T.accent;
+    wrap: word-wrap;
+    lta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    // .updlink:hover = underline: Slint has none, so a 1 px line under the text, as long as the words (the text element
+    // is as wide as the card)
+    Rectangle {
+        visible: lta.has-hover;
+        x: 0;
+        y: parent.height - 1px;
+        height: 1phx;
+        width: min(parent.width, root.preferred-width);
+        background: T.accent;
+    }
+}
+
+export component UpdCard inherits Rectangle {
+    // .updcard: accent gradient 15% -> 6%, accent border 40%, radius 12, padding 12 13, gap 6, margin-bottom 8
+    in property <length> win-h;
+    // 16 Dec 2026: the original card showed the whole What's new on hover (a tooltip); here a click on the text opens
+    // all of it and a second click folds it again
+    property <bool> full;
+    height: l.preferred-height;
+    border-radius: T.r-l;
+    border-width: 1phx;
+    border-color: T.accent.with-alpha(0.4);
+    background: @linear-gradient(135deg, T.accent.with-alpha(0.15) 0%, T.accent.with-alpha(0.06) 100%);
+    l := VerticalLayout {
+        padding-left: 13px;
+        padding-right: 13px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 6px;
+        Text {
+            text: Tr.t(Upd.title);
+            font-size: T.fs-s;
+            font-weight: 700 + T.fw;
+            color: T.text;
+        }
+        // #updtext: -webkit-line-clamp 4; opened: as long as the window allows
+        ut := Text {
+            property <length> four: 4 * (self.font-metrics.ascent - self.font-metrics.descent) * 1.15 + 1px; // 4 lines (line gap ~15%)
+            property <bool> cut: self.preferred-height > self.four;
+            text: Tr.t(Upd.text);
+            font-size: T.fs-s;
+            color: T.muted;
+            wrap: word-wrap;
+            overflow: elide;
+            height: root.full ? min(self.preferred-height, clamp(root.win-h - 420px, self.four, 420px)) : min(self.preferred-height, self.four);
+            changed text => { root.full = false; }
+            TouchArea {
+                mouse-cursor: ut.cut ? pointer : default;
+                clicked => {
+                    if (ut.cut) {
+                        root.full = !root.full;
+                    }
+                }
+            }
+        }
+        // #updmore: max-height clamp(54px, 100vh - 600px, 190px), scrolls
+        if Upd.more != "" && !Upd.older-on: UpdLink {
+            text: Tr.t(Upd.more);
+            clicked => { Upd.older-on = true; }
+        }
+        if Upd.older-on: Rectangle {
+            height: min(ol.preferred-height, clamp(root.win-h - 600px, 54px, 190px));
+            Flickable {
+                width: parent.width;
+                height: parent.height;
+                content-height: ol.preferred-height;
+                ol := VerticalLayout {
+                    height: self.preferred-height;
+                    spacing: 5px;
+                    for o in Upd.older: Text {
+                        // .updold: version bold, then the notes
+                        text: o.v + "  " + o.notes;
+                        font-size: T.fs-s;
+                        color: T.muted;
+                        wrap: word-wrap;
+                    }
+                    UpdLink {
+                        text: Tr.t(Upd.all);
+                        clicked => { Upd.all-clicked(); }
+                    }
+                }
+            }
+        }
+        // Echo's button:disabled while "Updating…"
+        Rectangle {
+            height: 32px;
+            opacity: Upd.busy ? 0.55 : 1;
+            Btn {
+                width: root.width - 26px;
+                height: 32px;
+                text: Tr.t(Upd.btn);
+                primary: Upd.primary;
+                clicked => {
+                    if (!Upd.busy) {
+                        Upd.clicked();
+                    }
+                }
+            }
+        }
+    }
+}

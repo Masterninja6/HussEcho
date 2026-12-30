@@ -1,0 +1,59 @@
+<p align="center"><img src="docs/pictures/logo.png" width="96" alt=""></p>
+<h1 align="center">HussEcho</h1>
+<p align="center"><b>Press one key and the last moments of your game become a clip.</b><br>Free, for Windows 10 and 11. No account, no ads, no tracking.</p>
+<p align="center"><a href="../../releases/latest/download/HussEcho-Setup.exe"><b>⬇ Download HussEcho-Setup.exe</b></a></p>
+
+![The library: every clip, sorted into a folder per game](docs/pictures/library.png)
+
+## Install
+
+1. Download **[HussEcho-Setup.exe](../../releases/latest/download/HussEcho-Setup.exe)** (about 127 MB) and open it.
+2. If Windows says it protected your PC, click **More info**, then **Run anyway**. That shows up because the installer isn't signed with a paid certificate.
+3. Click through and start HussEcho. It asks a few questions the first time, then keeps recording in the background.
+4. Press **Alt + F10** when something good happens: the last 30 seconds are saved as a clip. You can change the key and the length.
+
+It installs just for you and needs no admin rights. Remove it any time in Windows Settings > Apps. Your clips stay.
+
+## What it does
+
+### Every monitor in one clip
+Tick the monitors you want and each one is saved as its own picture inside the clip. Watch any of them afterwards, keep only the ones you want, or copy several side by side. Each monitor can have its own quality.
+
+![The player with the monitor map on the right](docs/pictures/player.png)
+
+### Turn sounds up or down after the fact
+Game, voice chat, browser, music and your mic are recorded separately, so you can change the volume of each while you watch and when you copy the clip.
+
+### Home shows what's new
+The clips you haven't looked at yet are right there: watch, trim, copy for Discord, keep or delete.
+
+![Home with the newest clip](docs/pictures/home.png)
+
+### Editor built in
+Trim, cut out parts, add text and captions, join clips into one video, or make a GIF.
+
+![Picking clips for a new edit](docs/pictures/editor.png)
+
+### And the rest
+- **Light on your PC**: your graphics card does the recording, and the app is written in Rust.
+- **Copy for Discord**: shrinks a clip to fit the upload limit, ready to paste.
+- **Auto-clips**, off until you turn them on: Counter-Strike 2, Dota 2, Rocket League, Minecraft (Java) and Steam achievements.
+- **Import** your old clips from Medal and other clip apps, with their dates.
+- **Your own cloud**: back clips up to a NAS folder, Google Drive or a server of yours. Nothing is uploaded unless you connect one.
+- **Admin games**: can run as administrator so your clip key works in those too.
+
+## Good to know
+
+- There are **no automatic updates**. New versions show up on the [Releases](../../releases) page; install them over the old one.
+- Only one can record at a time, so close the original Echo first if you have it. They share the same settings and clip library.
+- The games in the pictures are made up for this page.
+
+## Credits and licence
+
+HussEcho is Huss's own version of **[Echo](https://github.com/Resister0/echoclip)**, the open-source clip recorder by its original makers, who did most of the work here. It is based on Echo 2.0.68 and changed in December 2026. It isn't made or supported by them, so please don't send them HussEcho problems. Their readme is in [README-ECHO.md](README-ECHO.md).
+
+What's different: clips with every monitor, quality per monitor, a new look and name, a folder as the cloud, many fixes ([FIXLOG.md](FIXLOG.md)), and everything that talks to the original's servers is switched off (accounts, Community, share links, statistics, updates).
+
+Free software under the **GNU GPL, version 3 or later** ([LICENSE](LICENSE)), with no warranty. The installer also contains FFmpeg, mpv, rclone and the Vulkan loader.
+
+Building it yourself: `setup.cmd` once, then `build.cmd`. The installer comes from `packaging/windows/build.sh`.

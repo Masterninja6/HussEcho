@@ -1,0 +1,62 @@
+# Echo Cloud server (Cloudflare Worker). Deploy: see README.md
+name = "echo-cloud"
+main = "src/index.js"
+compatibility_date = "2025-09-01"
+# echoclip.link = API + share links; the old echo-cloud.echoclips.workers.dev address keeps working
+workers_dev = true
+routes = [{ pattern = "echoclip.link", custom_domain = true }]
+
+# the website (echoclip.link, /pricing, /terms, /privacy): plain files in site/, uploaded by "wrangler deploy".
+# A path that matches a file is answered from site/ (free, doesn't count as a Worker request); everything else
+# (/s/…, /plans, /auth/…, /download/…) runs src/index.js as before.
+[assets]
+directory = "./site"
+binding = "ASSETS"
+# 21 Nov 2026: the admin page lives at sonela.app/admin now (all apps, Echo included) - /admin runs the script first,
+# which sends echoclip.link/admin there. The file itself stays: sonela.app reads it through HubStats.adminFiles().
+# /changelog runs the script first too, so the versions are in the page itself (src/changelog.js).
+run_worker_first = ["/admin", "/admin.html", "/admin.js", "/admin-pages.js", "/admin-badges.js", "/changelog", "/changelog.html"]
+
+# once a day: expired share links lose their share copy (frees Echo Cloud space) and clips uploaded only for that
+# link; clips nobody watched for 60 days move to R2 Infrequent Access (tierObjects in src/index.js)
+[triggers]
+crons = ["23 3 * * *", "53 3 * * *"]   # the night's two runs (src/nightly.js)
+
+# 18 Dec 2026: the Worker's version id, so the table setup runs once per deploy (src/schema.js)
+[version_metadata]
+binding = "CF_VERSION_METADATA"
+
+# 18 Dec 2026: Workers Logs (dashboard > echo-cloud > Logs), to see what hung when the uptime watch says "no answer".
+# One request in five is kept: Workers Paid includes 20 million log lines a month, then $0.60 a million; when the
+# server hangs for minutes, a fifth of the waiting requests is plenty to see where.
+[observability]
+enabled = true
+head_sampling_rate = 0.2
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "echo-cloud"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "echo-cloud"
+database_id = "c5443e40-48c8-4fd6-b52f-df41bc912f9f"
+
+# support tickets on the admin page (src/tickets.js): the Discord bot's own entrypoint, no web address
+[[services]]
+binding = "TICKETS"
+service = "echo-discord-bot"
+entrypoint = "TicketAdmin"
+
+[vars]
+# where clips live: https://<ACCOUNT_ID>.r2.cloudflarestorage.com (ACCOUNT_ID is a secret, Echo gets it from /creds)
+BUCKET_NAME = "echo-cloud"
+# sender of the sign-in emails (needs a domain verified in Resend)
+MAIL_FROM = "Echo <noreply@echoclip.link>"
+# plans: free quota in GB
+FREE_GB = "5"
+# games Echo may show in Settings > Auto-clips that wait for the game maker's OK, comma-separated ("lol" = League,
+# only after Riot approved the product registration). Changing it needs only a deploy, no new Echo.
+# "valorant" since 22 Dec 2026: auto-clips from the kill list in Echo's own recording (Windows, off until the player turns
+# them on). There is no answer from Riot yet; a no takes it out again.
+FLAGS = "valorant"
