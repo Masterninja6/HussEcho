@@ -121,7 +121,10 @@ struct OutputSel {
     output: IDXGIOutput1,
     width: u32,
     height: u32,
+    /// recorded in HDR and converted (never with Settings > HDR compatibility off)
     hdr: bool,
+    /// the monitor is in HDR
+    is_hdr: bool,
     name: String,
     /// index of the output on its adapter (ffmpeg ddagrab output_idx)
     idx: u32,
@@ -169,6 +172,12 @@ pub(crate) fn wide(s: &[u16]) -> String {
     String::from_utf16_lossy(&s[..n])
 }
 
+/// Settings > HDR compatibility, set before each capture starts. Off: Windows hands over the HDR screen as a plain 8 bit picture
+static HDR_PLAIN: AtomicBool = AtomicBool::new(false);
+pub(crate) fn hdr_convert(on: bool) {
+    HDR_PLAIN.store(!on, Ordering::Relaxed);
+}
+
 fn all_outputs() -> Result<Vec<(OutputSel, bool)>, String> {
     unsafe { // SAFETY: DXGI factory / adapter / output calls on COM objects this function owns.
         let factory: IDXGIFactory1 = CreateDXGIFactory1().map_err(e("CreateDXGIFactory1"))?;
@@ -185,13 +194,14 @@ fn all_outputs() -> Result<Vec<(OutputSel, bool)>, String> {
                 let r = desc.DesktopCoordinates;
                 let (w, h) = ((r.right - r.left) as u32, (r.bottom - r.top) as u32);
                 let Ok(out1) = out.cast::<IDXGIOutput1>() else { continue };
-                let hdr = out
+                let is_hdr = out
                     .cast::<IDXGIOutput6>()
                     .ok()
                     .and_then(|o6| o6.GetDesc1().ok())
                     .map_or(false, |d| d.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020);
+                let hdr = is_hdr && !HDR_PLAIN.load(Ordering::Relaxed);
                 let primary = r.left == 0 && r.top == 0;
-                v.push((OutputSel { x: r.left, y: r.top, adapter: adapter.clone(), output: out1, width: w, height: h, hdr, name: wide(&desc.DeviceName), idx: o - 1, turn: turns(desc.Rotation) }, primary));
+                v.push((OutputSel { x: r.left, y: r.top, adapter: adapter.clone(), output: out1, width: w, height: h, hdr, is_hdr, name: wide(&desc.DeviceName), idx: o - 1, turn: turns(desc.Rotation) }, primary));
             }
             a += 1;
         }
@@ -204,7 +214,7 @@ pub fn list_monitors() -> Vec<MonitorInfo> {
     all_outputs()
         .unwrap_or_default()
         .into_iter()
-        .map(|(o, primary)| MonitorInfo { name: o.name, width: o.width, height: o.height, primary, hdr: o.hdr, x: o.x, y: o.y })
+        .map(|(o, primary)| MonitorInfo { name: o.name, width: o.width, height: o.height, primary, hdr: o.is_hdr, x: o.x, y: o.y })
         .collect()
 }
 
@@ -970,6 +980,9 @@ impl Capture {
                     }
                 }
             } else {
+                if sel.is_hdr && !sel.hdr {
+                    log(&format!("gpu: HDR monitor {} - not converted (switched off in Settings)", sel.name));
+                }
                 None
             };
 
@@ -2438,4 +2451,46 @@ pub fn encode_test(frames: Box<dyn std::io::Read + Send>, w: u32, h: u32, pipe: 
         let _ = CloseHandle(pipe);
     }
     r
+}
+
+#[cfg(test)]
+mod hdr_switch_tests {
+    use super::*;
+
+    /// Films every HDR monitor for two seconds with HDR compatibility on, then off, into ECHO_HDR_OUT.
+    /// ECHO_HDR_OUT=<folder> cargo test --release --lib hdr_switch_on_and_off -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn hdr_switch_on_and_off() {
+        let Ok(dir) = std::env::var("ECHO_HDR_OUT") else { return };
+        // like the app: without this Windows only hands over the plain picture, and both ways look the same
+        #[link(name = "user32")]
+        extern "system" {
+            fn SetProcessDpiAwarenessContext(per_monitor_v2: isize) -> i32;
+        }
+        // SAFETY: sets a flag of this test's own process.
+        unsafe { SetProcessDpiAwarenessContext(-4); }
+        let screens: Vec<_> = list_monitors().into_iter().filter(|m| m.hdr).collect();
+        assert!(!screens.is_empty(), "no monitor is in HDR");
+        for on in [true, false] {
+            hdr_convert(on);
+            // the label in the menu stays, whatever the switch says
+            assert_eq!(list_monitors().iter().filter(|m| m.hdr).count(), screens.len());
+            for (i, m) in screens.iter().enumerate() {
+                let o = Opts {
+                    fps: 60, bitrate_mbps: 20, gop: 60, target_h: 0, monitor: m.name.clone(), codec: "h264".into(), smart_bitrate: false,
+                    smart_quality: 70, rc: Default::default(), window: 0, cursor: true, timed: true,
+                };
+                let (stop, mut film) = (Arc::new(AtomicBool::new(false)), vec![]);
+                let end = stop.clone();
+                let clock = std::thread::spawn(move || { std::thread::sleep(Duration::from_secs(2)); end.store(true, Ordering::Release); });
+                let n = run_extra(&stop, &o, |l| println!("{l}"), |w, h| println!("{w}x{h}"), |_, b| film.extend_from_slice(b));
+                clock.join().unwrap();
+                println!("{} convert {on}: {n:?}, {} bytes", m.name, film.len());
+                assert!(n.is_ok_and(|n| n > 30));
+                std::fs::write(format!("{dir}/{}-{i}.h264", if on { "on" } else { "off" }), &film).unwrap();
+            }
+        }
+        hdr_convert(true);
+    }
 }

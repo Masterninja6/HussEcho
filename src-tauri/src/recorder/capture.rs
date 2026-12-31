@@ -21,6 +21,7 @@ fn gpu_opts(cfg: &Settings, window: isize) -> crate::gpucap::Opts {
     if window != 0 && window == vr {
         log_line("capture: VR game window, without the mouse pointer");
     }
+    crate::gpucap::hdr_convert(cfg.hdr_convert);
     crate::gpucap::Opts {
         fps: cfg.fps,
         bitrate_mbps: cfg.bitrate_mbps,

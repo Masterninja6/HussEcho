@@ -37,7 +37,7 @@ fn defaults() -> Value {
         "games": [], "only_while_game": false, "record_discord_calls": false, "sound_on_mark": true, "sound_on_shot": true, "sound_on_stop": true,
         "sound_files": {}, "session_key": "", "mic_mute_key": "", "show_key": "", "privacy_key": "", "clear_after_clip": false, "auto_record": false, "auto_record_wait": 0, "language": "", "push_to_talk": false, "ptt_key": "", "ptt_key2": "", "ptt_key3": "",
         "mic_denoise": true, "keys_on_clips": false, "cleanup_days": 0, "lib_view": "grid",
-        "shrink_old": false, "shrink_days": 30, "shrink_av1": true, "smart_bitrate": true, "capture_cursor": true,
+        "shrink_old": false, "shrink_days": 30, "shrink_av1": true, "smart_bitrate": true, "capture_cursor": true, "hdr_convert": true,
         "share_watermark": true, "cloud_1440": false, "smart_quality": 72, "pad_buttons": 0, "pad_seconds": 0, "watermark_style": "off", "watermark_size": 100,
         // the look (look.rs). "" as the theme = nobody picked one yet; an empty button colour = the buttons have the theme's
         "theme": if cfg!(target_os = "linux") { "system" } else { "" }, "theme_accent": "", "theme_bg": "", "theme_btn": "",
@@ -1051,12 +1051,13 @@ impl Store {
                 let mons = crate::monlist::choices(&self.monitors, &self.s("monitor")).iter().map(|(id, name)| opt(id, name)).collect();
                 // Windows: the monitor menu under the recording status picks them (screens.rs writes the same setting), one place is enough
                 let mut cap = if cfg!(windows) && !echo_core::net::ORIGINAL {
-                    vec![R { kind: "info", sub: "You pick the monitors in the recording menu at the top. HDR monitors are converted to normal colours.".into(), ..Default::default() }]
+                    vec![R { kind: "info", sub: "You pick the monitors in the recording menu at the top.".into(), ..Default::default() }]
                 } else {
-                    vec![self.sel("monitor", "Monitor", "HDR monitors are converted to normal colours automatically.", mons)]
+                    vec![self.sel("monitor", "Monitor", "", mons)]
                 };
                 let gpus: Vec<_> = echo_core::encgpu::options(&echo_core::encgpu::cards()).into_iter().map(|(k, l)| opt(&k, &l)).collect();
                 if gpus.len() > 2 { cap.push(self.sel("encoder_gpu", "Recording GPU", "Which graphics card encodes your clips. Auto is the fastest. Another card can help in games that need all of the first one.", gpus)); }
+                if cfg!(windows) { cap.push(self.sw("hdr_convert", "HDR compatibility", "Turn this on if you use an HDR monitor. Clips and screenshots get normal colours instead of washed out ones. It does nothing on a normal monitor.")); }
                 cap.push(self.sw("capture_cursor", "Mouse pointer", "Show the mouse pointer in clips, such as in menus and inventories. It isn't shown while the game hides it."));
                 cap.push(self.seg(
                     "codec",
@@ -1604,6 +1605,11 @@ mod show_key_tests {
     fn show_key_off_by_default() {
         assert_eq!(defaults()["show_key"], json!(""));
         assert_eq!(echo_core::settings::Settings::default().show_key, "");
+        // HDR compatibility: on as before, and the recorder starts again when it is switched
+        let (was, mut off) = (echo_core::settings::Settings::default(), echo_core::settings::Settings::default());
+        assert_eq!(defaults()["hdr_convert"], json!(was.hdr_convert));
+        off.hdr_convert = false;
+        assert!(was.hdr_convert && was.recorder_changed(&off) && !was.recorder_changed(&was));
     }
 
     #[test]

@@ -297,6 +297,8 @@ pub struct Settings {
     pub smart_bitrate: bool,
     /// show the mouse pointer in recordings (games that hide it stay without; menus, phones, inventories show it)
     pub capture_cursor: bool,
+    /// Windows: an HDR monitor's picture is turned into normal colours (30 Dec 2026: a switch; before, always)
+    pub hdr_convert: bool,
     /// share links play a copy with the watermark (slower to make); off = the clip itself, fast
     pub share_watermark: bool,
     /// quality level for smart bitrate (0-100, higher = sharper and bigger): 72 balanced, 82 high, 90 very high
@@ -448,6 +450,7 @@ impl Default for Settings {
             shrink_av1: true,
             smart_bitrate: true,
             capture_cursor: true,
+            hdr_convert: true,
             share_watermark: true,
             smart_quality: 72,
             smart_v: 1,
@@ -922,6 +925,7 @@ impl Settings {
             || self.bitrate_mbps != new.bitrate_mbps
             || self.smart_bitrate != new.smart_bitrate
             || self.capture_cursor != new.capture_cursor
+            || self.hdr_convert != new.hdr_convert
             || self.smart_quality != new.smart_quality
             || self.desktop_audio != new.desktop_audio
             || self.mic != new.mic
