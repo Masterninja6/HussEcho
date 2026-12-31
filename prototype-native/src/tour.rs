@@ -43,7 +43,7 @@ const ALL: [Step; 10] = [
     step("card", Page::Library, When::Clips, "Your clips", "All your clips are here. Hover over one to see its buttons. Hold Ctrl to show them on every clip."),
     step("keys", Page::Library, When::KeyFits, "Your save key", "Press it in a game and the last minutes become a clip. Click a key to change it."),
     step("save", Page::Library, When::Always, "Save without a key", "Saves a clip right now, like the key does."),
-    step("record", Page::Library, When::Always, "Microphone and Record", "Click the microphone to mute your voice in clips. Record runs until you press it again. The small arrows have more choices."),
+    step("record", Page::Library, When::Always, "What is recorded", "Click here to pick your monitors, turn your microphone on or off, or record until you press stop."),
     step("find", Page::Library, When::Always, "Find clips fast", "Filter by game or type, or search for a clip."),
     step("me", Page::Library, When::Always, "Settings", "All settings are behind the gear."),
     step("pages", Page::Home, When::Community("side"), "Clips from others", "Watch what other players post. The people you follow have a list of their own, and so does every game."),

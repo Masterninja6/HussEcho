@@ -1,7 +1,7 @@
 // Settings page, styled from Echo's ui/index.html (#page-settings: .snav, .sbody, .sec, .box, .row, .switch, .seg,
 // .qhero, .preset, .hk, .themegrid). Rust (settings.rs) builds the rows; this file only draws them.
 import { SideBar, SideFade } from "siderow.slint";
-import { T, MenuIn, Closing, FindKeys, Ic, Icon, TipArea, Btn, IconBtn, MenuRow, ProgLine, SSwitch } from "theme.slint";
+import { T, MenuIn, Closing, FindKeys, Ic, Icon, TipArea, Btn, IconBtn, MenuRow, SSwitch } from "theme.slint";
 import { Focus } from "focus.slint"; import { RoundTrack } from "edpanel.slint";
 import { ProfilePanel, ProfileBar } from "lib_profile.slint";
 import { Pg } from "page_parts.slint";
@@ -17,6 +17,7 @@ export struct SOpt {
     value: string,
     label: string,
     sub: string,    // hint / description / size
+    tint: color,    // a colour to pick (kind "swatch")
 }
 
 export struct SRow {
@@ -74,6 +75,7 @@ export struct ThemeCard {
     panel: color,
     accent: color,
     text: color,
+    glass: bool,
 }
 
 export global S {
@@ -90,11 +92,13 @@ export global S {
     in property <string> qclip;
     in property <string> qcliplbl;
     in property <[ThemeCard]> themes;
+    in property <[SRow]> cap-rows; // the editor's Captions panel: language and speech model
     in property <bool> listening;
     in-out property <string> query;
     callback pick(string);
     callback search(string);
     callback set(string, string);
+    callback live(string, float); // a slider while it's dragged (corners, blur): seen at once, saved when it's let go
     callback act(string);
     callback once(string) -> bool; // true the first time ever on this PC (lib_fx.rs)
     callback listen(string);
@@ -106,7 +110,7 @@ export global S {
 // the round preview = the colour cycles through the rainbow (asked: "like Vape v4"). Rust: src/lib_color.rs.
 export global Cp {
     in-out property <bool> open;
-    in property <string> key;        // theme_accent / theme_bg / theme_hi
+    in property <string> key;        // theme_accent / theme_bg / theme_btn
     in property <float> h;           // 0..360
     in property <float> s;           // 0..1
     in property <float> v;           // 0..1
@@ -127,17 +131,16 @@ export global Cp {
 // .switch: 42 x 24
 // a switch with the buttons' squarer corners; off = a faint track + a gray knob, on = the accent (theme colours only)
 
-// input[type=range]: the slanted ticks of the progress line, filled with the accent up to the value, and a ring knob
-// leaning like the ticks (a soft halo under the mouse); saves when let go (dragging keeps its own value)
+// input[type=range]: the editor's smooth line and round knob (30 Dec 2026: volumes had slanted ticks); saves when let go (dragging keeps its own value)
 export component SSlider inherits Rectangle {
     in property <float> value;
     in property <float> lo;
     in property <float> hi: 1;
     in property <float> step: 0.05;
-    in property <bool> ring;           // not a volume: the editor's line and round knob
     in property <length> track: 200px; // grows up to 420 px on a wide page
     out property <float> v: value;
     callback commit(float);
+    callback moved(float);
     changed value => { self.v = self.value; }
     width: root.track;
     height: 24px;
@@ -153,41 +156,7 @@ export component SSlider inherits Rectangle {
         triggered => { root.settle = false; }
     }
     property <length> kx: 8px + (root.width - 16px) * root.frac;
-    if root.ring: RoundTrack { y: 1px; frac: root.frac; lit: ta.has-hover || ta.pressed; }
-    if !root.ring: ProgLine {
-        x: 0;
-        y: 8px;
-        width: root.width;
-        pct: root.frac * 100;
-        knob: root.kx;
-    }
-    // the knob: a parallelogram ring, 17 x 22 (its slant = the ticks')
-    if !root.ring && (ta.has-hover || ta.pressed): Path {
-        x: root.kx - 8.5px;
-        y: 1px;
-        width: 17px;
-        height: 22px;
-        viewbox-width: 17;
-        viewbox-height: 22;
-        commands: "M6.9 1.25 L15.4 1.25 L9.75 19.75 L1.25 19.75 Z";
-        stroke: T.accent.with-alpha(0.22);
-        stroke-width: 9px;
-        stroke-line-join: round;
-        fill: transparent;
-    }
-    if !root.ring: Path {
-        x: root.kx - 8.5px;
-        y: 1px;
-        width: 17px;
-        height: 22px;
-        viewbox-width: 17;
-        viewbox-height: 22;
-        commands: "M6.9 1.25 L15.4 1.25 L9.75 19.75 L1.25 19.75 Z";
-        fill: T.panel;
-        stroke: T.accent;
-        stroke-width: 2.5px;
-        stroke-line-join: round;
-    }
+    RoundTrack { y: 1px; frac: root.frac; lit: ta.has-hover || ta.pressed; }
     ta := TouchArea {
         mouse-cursor: pointer;
         function at(px: length) {
@@ -210,6 +179,7 @@ export component SSlider inherits Rectangle {
         moved => {
             if (self.pressed) {
                 self.at(self.mouse-x);
+                root.moved(root.v);
             }
         }
     }
@@ -272,6 +242,20 @@ component SSelect inherits Rectangle {
             SDrop.bh = root.height;
             SDrop.open = true;
         }
+    }
+}
+
+// the editor's Captions panel: how Echo listens (language, speech model)
+export component CapListen inherits VerticalLayout {
+    spacing: 10px;
+    for r in S.cap-rows: VerticalLayout {
+        spacing: 5px;
+        Text { text: r.label; font-size: T.fs-s; font-weight: 600 + T.fw; color: T.text; }
+        HorizontalLayout {
+            alignment: start;
+            SSelect { opts: r.opts; value: r.value; label: r.vtext; key: r.key; }
+        }
+        Text { text: r.sub; font-size: T.fs-xs; color: T.dim; wrap: word-wrap; }
     }
 }
 
@@ -551,6 +535,66 @@ component SCheck inherits Rectangle {
     }
 }
 
+// One look to pick: a small drawing of the app in it, its name under it
+component LookCard inherits Rectangle {
+    in property <ThemeCard> c;
+    callback clicked;
+    property <length> h: root.height - 34px;
+    pic := Rectangle {
+        x: 0;
+        y: 0;
+        height: root.h;
+        border-radius: T.r-m;
+        border-width: root.c.on ? 2px : 1px;
+        border-color: root.c.on ? T.accent : lca.has-hover ? T.dim : T.line;
+        background: root.c.bg;
+        clip: true;
+        // Glass has something behind it to look through at
+        if root.c.glass: Rectangle { x: parent.width * 0.42; y: -parent.height * 0.35; width: parent.width * 0.9; height: self.width; border-radius: self.width / 2; background: root.c.accent.mix(root.c.bg, 0.30); }
+        if root.c.glass: Rectangle { x: -parent.width * 0.25; y: parent.height * 0.45; width: parent.width * 0.7; height: self.width; border-radius: self.width / 2; background: root.c.text.mix(root.c.bg, 0.13); }
+        side := Rectangle {
+            property <length> gap: root.c.glass ? 6px : 0px;
+            x: self.gap;
+            y: self.gap;
+            width: parent.width * 0.26;
+            height: parent.height - 2 * self.gap;
+            border-radius: root.c.glass ? 6px : 0px;
+            background: root.c.glass ? #ffffff1c : root.c.rail;
+            border-width: root.c.glass ? 1px : 0px;
+            border-color: #ffffff38;
+            for i in 4: Rectangle {
+                x: 7px;
+                y: 9px + i * 13px;
+                width: parent.width - 14px;
+                height: 6px;
+                border-radius: 3px;
+                background: i == 0 ? root.c.accent : root.c.text.with-alpha(0.16);
+            }
+        }
+        for i in 4: Rectangle {
+            property <length> room: parent.width - side.width - side.x;
+            x: side.x + side.width + 9px + mod(i, 2) * (self.room - 9px) / 2;
+            y: 24px + floor(i / 2) * ((parent.height - 24px) / 2);
+            width: (self.room - 27px) / 2;
+            height: (parent.height - 24px) / 2 - 9px;
+            border-radius: 5px;
+            background: root.c.glass ? #ffffff1a : root.c.panel;
+            border-width: root.c.glass ? 1px : 0px;
+            border-color: #ffffff30;
+        }
+        Rectangle { x: parent.width - self.width - 9px; y: 8px; width: 30px; height: 9px; border-radius: 3px; background: root.c.accent; }
+    }
+    Text {
+        x: 2px;
+        y: root.h + 9px;
+        text: Tr.t(root.c.name);
+        font-size: T.fs-m;
+        font-weight: (root.c.on ? 600 : 500) + T.fw;
+        color: root.c.on ? T.text : T.muted;
+    }
+    lca := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
 // one .row
 // 29 Nov 2026: a TouchArea so the row knows the mouse is over it (also over its controls); `flat` = the
 // Settings page's boxless rows: side padding, a faint fill + short violet line on mouse-over, × only on mouse-over
@@ -657,16 +701,17 @@ export component RowView inherits TouchArea {
                 alignment: end;
                 sl := SSlider {
                     y: (parent.height - self.height) / 2;
-                    track: root.tw; ring: root.r.max > 2.01;
+                    track: root.tw;
                     value: root.r.num;
                     lo: root.r.min;
                     hi: root.r.max;
                     step: root.r.step;
                     commit(v) => { S.set(root.r.key, v); }
+                    moved(v) => { S.live(root.r.key, v); }
                 }
                 Text {
                     width: 70px;
-                    text: Tr.t(root.r.max <= 2.01 ? round(sl.v * 100) + "%" : round(sl.v) + " Mbps");
+                    text: Tr.t(root.r.value != "" ? round(sl.v) + root.r.value : root.r.max <= 2.01 ? round(sl.v * 100) + "%" : round(sl.v) + " Mbps");
                     font-family: "JetBrains Mono";
                     font-size: T.fs-s;
                     color: T.accent-text;
@@ -780,49 +825,53 @@ export component RowView inherits TouchArea {
                     }
                 }
             }
-            if root.r.kind == "colors": HorizontalLayout {
+            // colours to pick from, and one of your own at the end (it opens the picker). A pick without a colour is a word ("Same")
+            if root.r.kind == "swatch": HorizontalLayout {
                 spacing: 8px;
-                for o[i] in root.r.opts: VerticalLayout {
-                    spacing: 3px;
-                    Text {
-                        text: Tr.t(i == 0 ? "Accent" : i == 1 ? "Background" : "Highlight");
-                        font-size: T.fs-xs;
-                        color: T.dim;
-                    }
-                    sw := Rectangle {
-                        width: 96px;
-                        height: 30px;
-                        border-radius: T.r-m;
-                        background: T.panel2;
+                for o in root.r.opts: Rectangle {
+                    property <bool> on: o.value == root.r.value;
+                    y: (parent.height - self.height) / 2;
+                    width: o.value == "" ? swt.preferred-width + 20px : 28px;
+                    height: 28px;
+                    border-radius: o.value == "" ? T.r-m : 14px;
+                    border-width: self.on || sta.has-hover ? 2px : 0px;
+                    border-color: self.on ? T.text : T.dim;
+                    background: o.value == "" ? T.panel2 : transparent;
+                    if o.value != "": Rectangle {
+                        width: 20px;
+                        height: 20px;
+                        border-radius: 10px;
+                        background: o.tint;
                         border-width: 1phx;
-                        border-color: swa.has-hover ? T.accent : T.line;
-                        HorizontalLayout {
-                            padding: 5px;
-                            spacing: 7px;
-                            Rectangle {
-                                width: 20px;
-                                border-radius: T.r-s;
-                                background: o.sub == "" ? T.panel : T.accent;
-                                // the colour itself: Rust puts it into T via Cp while picking; here the hex text says it
-                                Rectangle {
-                                    border-radius: T.r-s;
-                                    background: i == 0 ? T.accent : i == 1 ? T.bg : T.hi;
-                                    border-width: 1phx;
-                                    border-color: #ffffff30;
-                                }
-                            }
-                            Text {
-                                text: o.label;
-                                font-size: T.fs-s;
-                                color: T.muted;
-                                vertical-alignment: center;
-                            }
-                        }
-                        swa := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { Cp.open-at(o.value, sw.absolute-position.x, sw.absolute-position.y + 34px); }
-                        }
+                        border-color: T.text.with-alpha(0.25);
                     }
+                    swt := Text { visible: o.value == ""; text: o.label; font-size: T.fs-s; color: T.text; }
+                    sta := TouchArea { mouse-cursor: pointer; clicked => { S.set(root.r.key, o.value); } }
+                }
+                sw := Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    width: swl.preferred-width;
+                    height: 32px;
+                    border-radius: T.r-m;
+                    border-width: 1phx;
+                    border-color: swa.has-hover ? T.dim : T.line;
+                    background: T.panel;
+                    swl := HorizontalLayout {
+                        padding-left: 7px;
+                        padding-right: 11px;
+                        spacing: 7px;
+                        Rectangle {
+                            y: (parent.height - self.height) / 2;
+                            width: 18px;
+                            height: 18px;
+                            border-radius: 9px;
+                            background: root.r.key == "theme_bg" ? T.bg : root.r.key == "theme_btn" ? T.btn : T.accent;
+                            border-width: 1phx;
+                            border-color: T.text.with-alpha(0.25);
+                        }
+                        Text { text: root.r.vtext; font-size: T.fs-s; color: T.muted; vertical-alignment: center; }
+                    }
+                    swa := TouchArea { mouse-cursor: pointer; clicked => { Cp.open-at(root.r.key, sw.absolute-position.x, sw.absolute-position.y + 36px); } }
                 }
             }
             // Echo's button groups wrap (flex-wrap, right-aligned) instead of squeezing the label to
@@ -1118,76 +1167,17 @@ export component RowView inherits TouchArea {
                 }
             }
         }
-        // .themegrid (13 Nov 2026, full rows): fit = how many 165 px cards + 12 px gaps fit; the
-        // columns are the largest of 12 / 8 / 6 / 4 that fits (below 4: fit), so the 24 cards always make full rows -
-        // never 5 or 7. The cards widen to fill the row; rows fill left to right. Same rule as Aimdot's ThemeGrid.
+        // the looks, side by side: a small drawing of the app in each
         if root.r.kind == "themes": Rectangle {
-            property <length> gap: 12px;
-            property <int> fit: max(1, floor((self.width + self.gap) / (165px + self.gap)));
-            property <int> cols: self.fit >= 12 ? 12 : self.fit >= 8 ? 8 : self.fit >= 6 ? 6 : self.fit >= 4 ? 4 : self.fit;
-            property <length> cw: (self.width - (self.cols - 1) * self.gap) / self.cols;
-            property <length> ch: 70px * root.ts + 34px;
-            height: ceil(S.themes.length / self.cols) * (self.ch + self.gap) - self.gap;
-            for c[i] in S.themes: Rectangle {
-                x: mod(i, parent.cols) * (parent.cw + parent.gap);
-                y: floor(i / parent.cols) * (parent.ch + parent.gap);
+            property <length> gap: 14px;
+            property <length> cw: min(250px, (self.width - 2 * self.gap) / 3);
+            height: self.cw * 0.6 + 34px;
+            for c[i] in S.themes: LookCard {
+                x: i * (parent.cw + parent.gap);
                 width: parent.cw;
-                height: parent.ch;
-                border-radius: T.r-l;
-                border-width: c.on ? 2px : 1px;
-                border-color: c.on ? T.accent : tca.has-hover ? T.hover : T.line;
-                background: T.bg;
-                // tiny preview of the app in this theme
-                Rectangle {
-                    x: 8px * root.ts;
-                    y: 8px * root.ts;
-                    width: parent.width - 16px * root.ts;
-                    height: 62px * root.ts;
-                    border-radius: T.r-l * root.ts / 2; // the app at half size
-                    background: c.bg;
-                    clip: true;
-                    Rectangle {
-                        x: 0;
-                        width: parent.width * 0.26;
-                        background: c.rail;
-                        for i in 3: Rectangle {
-                            x: 5px * root.ts;
-                            y: (8px + i * 10px) * root.ts;
-                            width: parent.width - 10px * root.ts;
-                            height: 5px * root.ts;
-                            border-radius: self.height / 2;
-                            background: i == 0 ? c.accent : c.panel;
-                        }
-                    }
-                    for i in 2: Rectangle {
-                        x: parent.width * 0.26 + 8px * root.ts + i * (parent.width * 0.74 - 16px * root.ts) / 2;
-                        y: 12px * root.ts;
-                        width: (parent.width * 0.74 - 24px * root.ts) / 2;
-                        height: 40px * root.ts;
-                        border-radius: T.r-m * root.ts / 2;
-                        background: c.panel;
-                        Rectangle {
-                            x: 5px * root.ts;
-                            y: parent.height - 10px * root.ts;
-                            width: parent.width * 0.5;
-                            height: 4px * root.ts;
-                            border-radius: self.height / 2;
-                            background: i == 0 ? c.accent : c.text.with-alpha(0.3);
-                        }
-                    }
-                }
-                Text {
-                    x: 10px;
-                    y: 70px * root.ts + 6px;
-                    text: Tr.t(c.name);
-                    font-size: T.fs-s;
-                    font-weight: (c.on ? 600 : 500) + T.fw;
-                    color: c.on ? T.text : T.muted;
-                }
-                tca := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { S.set("theme", c.id); }
-                }
+                height: parent.height;
+                c: c;
+                clicked => { S.set("theme", c.id); }
             }
         }
         // What's using space: stacked bar + legend
@@ -1376,7 +1366,7 @@ component SNavBtn inherits Rectangle {
     height: 32px;
     border-top-right-radius: T.r-m;
     border-bottom-right-radius: T.r-m;
-    background: on ? @linear-gradient(90deg, T.accent.with-alpha(0.25) 0%, T.accent.with-alpha(0.03) 100%) : transparent;
+    background: on ? T.accent.with-alpha(0.16) : transparent;
     opacity: faded ? 0.45 : 1;
     // 30 Nov 2026: the mouse-over glow comes in fast and fades out slowly, so moving up and down the list leaves a
     // soft trail behind the mouse
@@ -1389,7 +1379,7 @@ component SNavBtn inherits Rectangle {
     Rectangle {
         border-top-right-radius: T.r-m;
         border-bottom-right-radius: T.r-m;
-        background: @linear-gradient(90deg, T.text.with-alpha(0.09) 0%, T.text.with-alpha(0) 100%);
+        background: T.text.with-alpha(0.05);
         opacity: root.glow ? 1 : 0;
         animate opacity { duration: root.glow ? 70ms : 520ms; easing: ease-out; enabled: T.motion; }
     }
@@ -1440,21 +1430,6 @@ component SNavBtn inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
-    }
-}
-
-// Echo's main background: radial-gradient(900px 380px at 70% -120px, accent 11 %, transparent 70%) - a soft glow in
-// the theme's colour at the top. `top` = how far above this element main's top edge is (Settings page: 68 px).
-export component TopGlow inherits Rectangle {
-    in property <length> top;
-    clip: true;
-    Rectangle {
-        x: parent.width * 0.7 - 380px;
-        y: -120px - root.top - 380px;
-        width: 760px;
-        height: 760px;
-        transform-scale-x: 900 / 380;
-        background: @radial-gradient(circle, T.accent.with-alpha(0.11) 0%, T.accent.with-alpha(0.0) 70%);
     }
 }
 
@@ -1610,7 +1585,6 @@ export component SettingsNav inherits Rectangle {
         : id == "quality" ? "M6 19.5A8.5 8.5 0 1 1 18 19.5 M12 13.5l3.5-3.5 M12 7.9V6.7 M7.15 10.7l-1.04-.6 M16.85 10.7l1.04-.6"
         : id == "audio" ? "M3.5 9.5h3l4.5-4v13l-4.5-4h-3z M15 9.2a4 4 0 0 1 0 5.6 M17.8 6.5a7.8 7.8 0 0 1 0 11"
         : id == "games" ? "M7.5 7h9a5.5 5.5 0 0 1 5.2 7.3l-.9 2.6a2.2 2.2 0 0 1-3.7.7L15 15.5H9l-2.1 2.1a2.2 2.2 0 0 1-3.7-.7l-.9-2.6A5.5 5.5 0 0 1 7.5 7z M8 9.8v3.4 M6.3 11.5h3.4 M15.5 11h.1 M17.5 12.5h.1"
-        : id == "auto" ? "M13 3L5 13.5h6L10 21l8-10.5h-6z"
         : id == "storage" ? "M6 4h12 M4 7.5h16 M4 11h16v9H4z M10.5 13.5v4l3.5-2z"
         : id == "cloud" ? "M7 19a5 5 0 0 1-.7-9.95A6 6 0 0 1 17.8 9 4.5 4.5 0 0 1 17.5 19z M12 16v-5 M9.8 13l2.2-2.2 2.2 2.2"
         : id == "profile" ? "M4 5h16a1.5 1.5 0 0 1 1.5 1.5v11A1.5 1.5 0 0 1 20 19H4a1.5 1.5 0 0 1-1.5-1.5v-11A1.5 1.5 0 0 1 4 5z M9 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4z M5.8 16c.6-1.6 1.8-2.3 3.2-2.3s2.6.7 3.2 2.3 M15 9.5h3.5 M15 13h2.5"
@@ -1624,7 +1598,6 @@ export component SettingsNav inherits Rectangle {
         : id == "quality" ? "M12 15.1a1.6 1.6 0 1 0 0-3.2 1.6 1.6 0 0 0 0 3.2z M6 19.5A8.5 8.5 0 1 1 18 19.5z"
         : id == "audio" ? "M3.5 9.5h3l4.5-4v13l-4.5-4h-3z"
         : id == "games" ? "M7.5 7h9a5.5 5.5 0 0 1 5.2 7.3l-.9 2.6a2.2 2.2 0 0 1-3.7.7L15 15.5H9l-2.1 2.1a2.2 2.2 0 0 1-3.7-.7l-.9-2.6A5.5 5.5 0 0 1 7.5 7z"
-        : id == "auto" ? "M13 3L5 13.5h6L10 21l8-10.5h-6z"
         : id == "storage" ? "M10.5 13.5v4l3.5-2z"
         : id == "cloud" ? "M7 19a5 5 0 0 1-.7-9.95A6 6 0 0 1 17.8 9 4.5 4.5 0 0 1 17.5 19z"
         : id == "profile" ? "M9 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4z M5.8 16c.6-1.6 1.8-2.3 3.2-2.3s2.6.7 3.2 2.3z"
@@ -1894,10 +1867,10 @@ export component SettingsNav inherits Rectangle {
 }
 
 export component SettingsPage inherits Rectangle {
-    background: T.bg;
+    background: T.page;
     // 11 Nov 2026: the background effect behind the Settings content (this page's own background would hide the
     // window's FxLayer, app.slint) - the same particles, shifted to window coordinates and cut to this page
-    Rectangle {
+    if !T.back: Rectangle {
         clip: true;
         FxLayer {
             x: -root.absolute-position.x;
@@ -1906,11 +1879,7 @@ export component SettingsPage inherits Rectangle {
             height: root.height + root.absolute-position.y;
         }
     }
-    TopGlow {
-        width: root.width;
-        height: root.height;
-        top: 68px;
-    }
+
     // another Settings page = start at its top (it kept the last page's scroll position)
     property <string> page-title: S.title;
     changed page-title => {
@@ -1988,18 +1957,8 @@ export component SettingsPage inherits Rectangle {
                         height: 92px;
                         border-radius: T.r-l;
                         border-width: 1phx;
-                        border-color: T.accent.with-alpha(0.28);
-                        background: @linear-gradient(135deg, T.accent.with-alpha(0.22) 0%, T.accent.with-alpha(0.04) 60%);
-                        clip: true;
-                        // a faint tiled noise over the fade: without it the few colour steps of so faint a gradient
-                        // showed as diagonal bands across the wide box (7 Dec 2026)
-                        Image {
-                            width: parent.width;
-                            height: parent.height;
-                            source: @image-url("dither.png");
-                            horizontal-tiling: repeat;
-                            vertical-tiling: repeat;
-                        }
+                        border-color: T.line;
+                        background: T.card;
                         HorizontalLayout {
                             padding-left: 24px;
                             padding-right: 24px;

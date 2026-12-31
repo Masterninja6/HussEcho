@@ -1,0 +1,23 @@
+// What lies behind the pages, and Glass's panes over it (src/look.rs makes the pictures).
+import { T } from "theme.slint";
+
+// the whole window's background: the picture, with some of the ground's colour over it so words stay readable
+export component Backdrop inherits Rectangle {
+    if T.back: Image { width: 100%; height: 100%; source: T.back-img; image-fit: cover; }
+    if T.back: Rectangle { background: T.bg.with-alpha(T.back-dim); }
+}
+
+// A pane of glass: the blurred copy of the backdrop, lying exactly where the backdrop is, under a thin light fill with a bright rim.
+// `ox` / `oy` = where the pane is in the window, `ww` / `wh` = the window's size
+export component Pane inherits Rectangle {
+    in property <length> ox;
+    in property <length> oy;
+    in property <length> ww;
+    in property <length> wh;
+    border-radius: T.r-l;
+    clip: true;
+    Image { x: -root.ox; y: -root.oy; width: root.ww; height: root.wh; source: T.back-blur; image-fit: cover; }
+    Rectangle { background: T.bg.with-alpha(T.back-dim * 0.8); }
+    Rectangle { background: T.pane; }
+    Rectangle { border-radius: T.r-l; border-width: 1px; border-color: T.rim; }
+}

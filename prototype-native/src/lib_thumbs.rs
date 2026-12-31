@@ -74,6 +74,7 @@ fn start() -> Sender<(usize, PathBuf, PathBuf)> {
                 }
                 lib.changed(idx);
                 crate::lib_cards::ed_home::made(&clip);
+                crate::home_inbox::made(&clip);
             });
         }
     });
@@ -133,7 +134,7 @@ const FIXED: &[&str] = &[
 ];
 /// made by you (chosen picture moment, bookmarks, editor project) or slow to make (captions): a delete keeps
 /// them so Undo (undo.rs, back from the Trash) brings the clip back as it was; its picture is made again (above)
-const KEEP_ON_DELETE: &[&str] = &["thumbt", "marks.json", "project.json", "words.json", "deaths.json", "keys.json", "came"];
+const KEEP_ON_DELETE: &[&str] = &["thumbt", "marks.json", "project.json", "words.json", "deaths.json", "keys.json", "came", "drafts"];
 
 /// <stem>.hero<w>.<size>.jpg (Echo's hero_frame), <stem>.av1pack.<size> / .av1fix.<size> (AV1 player fixes)
 fn sized(rest: &str) -> bool {
@@ -166,6 +167,10 @@ fn files_of(thumbs: &Path, file: &str) -> Vec<(PathBuf, String)> {
             v.push((p, d.to_string()));
         }
     }
+    let draft = thumbs.join("drafts").join(format!("{stem}.json"));
+    if draft.is_file() {
+        v.push((draft, "drafts".into()));
+    }
     if let Ok(rd) = std::fs::read_dir(thumbs.join("discord")) {
         for e in rd.flatten() {
             let p = e.path().join(file);
@@ -195,6 +200,7 @@ pub fn rename_files(thumbs: &Path, old_file: &str, new_file: &str) {
         let to = match rest.as_str() {
             "editframes" | "playerframes" => p.with_file_name(&new_stem),
             "discord" => p.with_file_name(new_file),
+            "drafts" => p.with_file_name(format!("{new_stem}.json")),
             _ => p.with_file_name(format!("{new_stem}.{rest}")),
         };
         if to.is_dir() {

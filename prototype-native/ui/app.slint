@@ -1,8 +1,8 @@
 // Echo native UI prototype - library + player in Slint, styled from Echo's ui/index.html (Violet theme).
 import { ListView } from "std-widgets.slint";
-import { HoverC, T, MenuIn, Closing, MenuOut, FindKeys, Moves, Ic, Icon, Tip, TipArea, TipLayer, Notes, Note, ToastLayer, IconBtn, Btn, Badge, Pill, Kbd, MenuRow, CopyCfg, SlantTicks } from "theme.slint";
+import { HoverC, T, MenuIn, Closing, MenuOut, FindKeys, Moves, Ic, Icon, Tip, TipArea, TipLayer, Notes, Note, ToastLayer, IconBtn, Btn, Badge, Pill, Kbd, MenuRow, CopyCfg, FillBar } from "theme.slint";
 import { BarBtn } from "barbtn.slint";
-import { MicMenu, RecMenu } from "micmenu.slint"; // the title bar's mic and Record menus
+
 import { Mark } from "marks.slint"; // auto-clip marks on the seek bar and editor ruler
 export { SDrop, CopyCfg, Moves } // Copy menu sizes + default (copy.rs)
 import { Card, GridRow, FOpt, FLine, HoverVid, Lib, CDrag, CardView, ListCard, SavingCard, FilterPanel, FPill } from "library.slint";
@@ -12,12 +12,13 @@ export { Pg, PgBand, PgBoxLook, PgClip, PgGame, PgGlow, PgInk, PgLine, PgLink, P
 import { BadgeTipLayer } from "badge_tip.slint"; // the box over a profile badge
 import { Fx, FxPart, FxLayer } from "lib_fx.slint"; // background effect
 import { SDrop, SDropLayer } from "settings.slint"; // shared Settings dropdown list
-import { S, Cp, SOpt, SRow, SBox, SNav, ThemeCard, SettingsPage, SettingsNav, TopGlow } from "settings.slint";
+import { S, Cp, SOpt, SRow, SBox, SNav, ThemeCard, SettingsPage, SettingsNav } from "settings.slint";
+import { Backdrop, Pane } from "look.slint";
 import { Dlg, DChoice, DItem, DialogLayer } from "dialog.slint";
 import { Shots, Shot, ShotsPage, ShotViewer } from "lib_shots.slint";
 import { DropG, DropOverlay } from "drop.slint"; // drag and drop files onto the window
 export { DropG }
-import { HomeState, HomePage } from "home.slint";
+import { HomeState, HomePage, HomeEdit, HomeGame } from "home.slint";
 import { Upd, UpdOld, UpdCard } from "update.slint"; import { Inv, InviteCard } from "invite.slint"; export { Inv }
 import { Su, SuStep, LangItem, Tour, SetupLayer, LangPickLayer, TourLayer } from "setup.slint";
 import { Cm, CmItem, CloudMenuLayer } from "cloud.slint";
@@ -26,7 +27,7 @@ import { PopupWin, PopNote } from "popup.slint";
 import { GoodbyeWin } from "goodbye.slint";
 export { GoodbyeWin } export { Snd, SndRow } from "tracks.slint"; // Trim > Sound (pl_tracks.rs)
 export { Mons, MonBox } from "mons.slint"; // the monitors of a clip (pl_mons.rs)
-import { Scr, ScreensMenu, MonSet, SetOpt } from "screens.slint"; export { Scr, MonSet, SetOpt } // Game / Desktop and the monitors to record (screens.rs)
+import { Scr, ScreensMenu, MonSet, SetOpt, Rcd, StatusBtn } from "screens.slint"; export { Scr, MonSet, SetOpt, Rcd } // Game / Desktop and the monitors to record (screens.rs)
 export { PopupWin, PopNote } // in-game popup window (src/popup.rs)
 import { Ed, EdSeg, EdTxt, EdTick, EdAud, EdMenu, EditorView } from "editor.slint";
 export { EdCap } from "editor.slint"; // the captions list
@@ -76,7 +77,7 @@ import { EdgeLight } from "edgelight.slint"; // the soft light on a menu's top e
 export { Focus }
 
 export { Fx, FxPart, Pf, PfBadge, PfClip }
-export { Card, GridRow, FOpt, FLine, HoverVid, Lib, CDrag, Shots, Shot, Play, Notes, Note, S, SOpt, SRow, SBox, SNav, ThemeCard, T, Mark, Dlg, DChoice, DItem, HomeState, Upd, UpdOld, Su, SuStep, LangItem, Tour, Cp, Cm, CmItem, Ecm, EcmRow, Ed, EdSeg, EdTxt, EdTick, EdAud, EdMenu }
+export { Card, GridRow, FOpt, FLine, HoverVid, Lib, CDrag, Shots, Shot, Play, Notes, Note, S, SOpt, SRow, SBox, SNav, ThemeCard, T, Mark, Dlg, DChoice, DItem, HomeState, HomeEdit, HomeGame, Upd, UpdOld, Su, SuStep, LangItem, Tour, Cp, Cm, CmItem, Ecm, EcmRow, Ed, EdSeg, EdTxt, EdTick, EdAud, EdMenu }
 
 export struct NavItem {
     id: string,      // "all" / "today" / "week" / "fav" / "edited" / "cloud" / "shots" / "game:<folder>" / "tag:<tag>"
@@ -91,6 +92,7 @@ export struct NavItem {
     drop: string,    // while a folder is dragged: "into" / "sort" / "" (set by Rust at drag start)
     has-img: bool,   // a game icon Echo saved (shown instead of the letter)
     img: image,
+    own-icon: bool,  // the picture was picked by hand (right-click > Change icon)
     merge: [string], // folders the right-click menu offers "Merge into …" for
     lit: bool,       // a game icon with colour: its left and right half's strongest one, for the light on the open row
     lit-a: color,
@@ -261,13 +263,20 @@ component WinBtn inherits Rectangle {
     in property <string> kind;      // min / max / restore / close
     out property <bool> hov: ta.has-hover;
     callback clicked;
-    width: 46px;
+    in property <bool> pill;        // on Glass's floating bar: a small round fill inside the pane (the click still reaches the window's edge)
+    in property <length> dip;       // how much lower the bar's middle is
+    in property <length> wider;     // more room on the right, the sign stays where it was
+    property <color> fill: ta.has-hover ? (root.kind == "close" ? #e81123 : #ffffff14) : transparent;
+    width: 46px + root.wider;
     height: 52px;
-    background: ta.has-hover ? (root.kind == "close" ? #e81123 : #ffffff14) : transparent;
+    background: root.pill ? transparent : root.fill;
     ta := TouchArea {
         clicked => { root.clicked(); }
     }
+    if root.pill: Rectangle { x: 5px; y: (parent.height - 34px) / 2 + root.dip; width: 36px; height: 34px; border-radius: T.r-m; background: root.fill; }
     Path {
+        x: (46px - self.width) / 2;
+        y: (parent.height - self.height) / 2 + root.dip;
         width: 10px;
         height: 10px;
         viewbox-width: 10;
@@ -290,47 +299,6 @@ component Edge inherits TouchArea {
     }
 }
 
-// one of the three page names at the top of the sidebar (Home / Library / Settings): plain words, the open
-// page bold with a light touch of the theme colour (the bar under it is drawn by the row). Each word gets a third
-// of the row as its click area, so it's easy to hit.
-component PageWord inherits Rectangle {
-    in property <string> label;
-    in property <bool> on;
-    out property <length> text-width: txt.preferred-width;
-    // the word at its normal size; three long words together get one size smaller
-    out property <length> full-width: probe.preferred-width;
-    in property <bool> small;
-    callback clicked;
-    horizontal-stretch: 1;
-    min-width: txt.preferred-width + 8px;
-    border-radius: T.r-m;
-    background: ta.has-hover && !root.on ? T.text.with-alpha(0.05) : transparent;
-    animate background { duration: 120ms; enabled: T.motion; }
-    ta := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-    probe := Text {
-        visible: false;
-        text: root.label;
-        font-family: Tr.font;
-        font-size: T.fs-l;
-        font-weight: 800;
-        letter-spacing: -0.1px;
-    }
-    txt := Text {
-        text: root.label;
-        font-family: Tr.font;
-        font-size: root.small ? T.fs-m : T.fs-l;
-        font-weight: 800;
-        letter-spacing: -0.1px;
-        color: root.on ? T.accent-text.mix(T.text, 0.35) : ta.has-hover ? T.text : T.muted;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        animate color { duration: 200ms; enabled: T.motion; }
-    }
-}
-
 export component AppWindow inherits Window {
     title: "HussEcho";
     // 29 Nov 2026: Echo's new sidebar icons (outline + a soft filled part); "home" / "lib" / "set" =
@@ -339,6 +307,7 @@ export component AppWindow inherits Window {
         id == "home" ? "M4 10.8L12 4l8 6.8V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z"
         : id == "lib" ? "M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z M10 9.2v5.6l4.6-2.8z"
         : id == "set" ? "M3.5 8h8.5 M17 8h3.5 M3.5 16h3.5 M12 16h8.5 M14.5 10.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4z M9.5 18.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4z"
+        : id == "edit" ? "M4 9h16v9.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5z M4 9l.8-3.6A1 1 0 0 1 5.8 4.6H19.2a1 1 0 0 1 1 1.2L19.4 9 M9.6 4.6L8.6 9 M15 4.6L14 9"
         : id == "all" ? "M5.5 4h3.5a1.5 1.5 0 0 1 1.5 1.5V9A1.5 1.5 0 0 1 9 10.5H5.5A1.5 1.5 0 0 1 4 9V5.5A1.5 1.5 0 0 1 5.5 4z M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9a1.5 1.5 0 0 1-1.5 1.5H15A1.5 1.5 0 0 1 13.5 9V5.5A1.5 1.5 0 0 1 15 4z M5.5 13.5H9a1.5 1.5 0 0 1 1.5 1.5v3.5A1.5 1.5 0 0 1 9 20H5.5A1.5 1.5 0 0 1 4 18.5V15a1.5 1.5 0 0 1 1.5-1.5z M15 13.5h3.5A1.5 1.5 0 0 1 20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15a1.5 1.5 0 0 1-1.5-1.5V15a1.5 1.5 0 0 1 1.5-1.5z"
         : id == "today" ? "M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17z M12 7.5V12l3.2 2"
         : id == "week" ? "M6 5h12a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z M4 10h16 M8.5 3v4 M15.5 3v4 M8 14h.1 M12 14h.1 M16 14h.1"
@@ -385,6 +354,8 @@ export component AppWindow inherits Window {
     in property <string> list-name: "All clips"; // the sidebar entry being shown (library toolbar, opens the filter)
     in property <bool> list-view;
     in property <string> sort: "new";
+    in property <string> lib-group: "day"; // the list's bands: "day", "game", "none" = all together
+    callback set-lib-group(string);
     in property <[FLine]> flines;
     in-out property <string> fquery; // the filter panel's search text
     in property <[FOpt]> factive;
@@ -405,9 +376,13 @@ export component AppWindow inherits Window {
             hkfs.focus();
         }
     }
-    in property <string> storage-used;
-    in property <string> storage-cap;
-    in property <float> storage-frac;
+    in property <string> storage-used;   // the clips on this PC: "350 GB"
+    in property <string> storage-right;  // "3.3 TB free", with a limit "of 500 GB"
+    in property <string> storage-free;   // the drive's: "3.3 TB"
+    in property <string> storage-rest;   // what else is on that drive
+    in property <float> storage-frac;    // the bar, and the clips' part of it
+    in property <float> storage-part;
+    in property <bool> storage-warn;     // the drive is nearly full
     callback pick-filter(string);
     callback search(string);
     callback set-cols(int);
@@ -437,15 +412,6 @@ export component AppWindow inherits Window {
     property <string> on-it: root.view == "home" ? Co.page : root.view == "settings" ? S.sec : root.view == "library" ? root.filter : "";
     property <string> place: root.view + " " + root.on-it;
     changed place => { Focus.moved(root.view, root.on-it); }
-    changed view => {
-        if (root.view == "home") {
-            HomeState.act("show"); // 12 Nov 2026: Home's player ready at once
-        }
-        // 11 Nov 2026: a clip playing inside Home's picture stops when Home is left
-        if (Play.inline && root.player-open && !Play.full && root.view != "home") {
-            Play.close();
-        }
-    }
     public function focus-settings() {
         sp.focus-page();
     }
@@ -458,19 +424,19 @@ export component AppWindow inherits Window {
     in property <string> rec-state: "Starting…";
     in property <string> rec-tip;
     in property <bool> rec-on;
-    in property <string> rec-long: "Record";
-    in property <bool> rec-long-on;
+    in-out property <string> rec-long <=> Rcd.word;
+    in-out property <bool> rec-long-on <=> Rcd.on;
     in property <int> rec-lost: -1;         // frames lost in the running recording (-1 = none running / no counter)
     in property <string> rec-lost-tip;
-    in-out property <bool> rec-auto; // Settings "Record whole games" (the Record button's menu)
-    in-out property <bool> rec-paused; // Pause recording = privacy mode on (the Record button's menu, the tray, the privacy key)
-    in property <bool> rec-can-pause; // the menu's Pause works only while it records (or Resume while paused)
+    in-out property <bool> rec-auto <=> Rcd.auto; // Settings "Record whole games" (the Record button's menu)
+    in-out property <bool> rec-paused <=> Rcd.paused; // Pause recording = privacy mode on (the Record button's menu, the tray, the privacy key)
+    in-out property <bool> rec-can-pause <=> Rcd.can-pause; // the menu's Pause works only while it records (or Resume while paused)
     in property <bool> combine-busy; // a montage is being made (rec_core::combine_ui)
-    in property <bool> rec-mic-off;
+    in-out property <bool> rec-mic-off <=> Rcd.mic-off;
     // the mic menu (19 Dec 2026, Meow's wish): Settings > Audio's mic, push-to-talk and mic volume, set from the top bar
-    in-out property <bool> rec-mic-use: true;  // Settings "mic" (record a microphone at all)
-    in-out property <bool> rec-ptt;            // Settings "push_to_talk"
-    in-out property <float> rec-mic-vol: 1;    // Settings "mic_volume", 0..2
+    in-out property <bool> rec-mic-use <=> Rcd.mic;  // Settings "mic" (record a microphone at all)
+    in-out property <bool> rec-ptt <=> Rcd.ptt;            // Settings "push_to_talk"
+    in-out property <float> rec-mic-vol <=> Rcd.vol;    // Settings "mic_volume", 0..2
     in property <string> rec-saving;
     out property <bool> keys-seen: root.hotkeys.length > 0 && chipbox.first > 0px && chipbox.first <= chipbox.width; // the bar has room for the save key
     // the game Echo sees (title bar chip, from sketch D)
@@ -490,11 +456,17 @@ export component AppWindow inherits Window {
     // as before in a 16:9 window
     property <bool> side-on: root.width >= 900px;
     property <length> side-w: 300px;
+    // the sidebar: 264, or only its pictures (30 Dec 2026, the button next to Settings). Settings needs the words, and so does a folder's
+    // name while it is typed
+    in-out property <bool> names-off;
+    callback set-names-off(bool);
+    in-out property <bool> home-on: true;   // Settings > Appearance: the Home page is there
+    property <bool> slim: root.names-off && root.view != "settings" && !(Co.on && root.view == "home") && FEdit.rename == "" && !FEdit.new-on;
+    property <length> rail-w: root.slim ? 70px : 264px;
+    animate rail-w { duration: 170ms; easing: ease-out; enabled: T.motion; }
     property <length> pw-norm: max(320px, min(root.width - (side-on ? 466px : 56px), (root.height - 330px) * 16 / 9));
     property <length> block: 50px + pw-norm * 9 / 16 + 66px + 57px + 2px + 36px;
     // the editor shows the same mpv video in its stage
-    // 11 Nov 2026: playing inside Home's picture - the video takes its top, strip + bar (66 + 57) its bottom
-    property <bool> inl: Play.inline && !Play.full && !Ed.open;
     // The editor or a fullscreen clip lies over the page: it was still drawn under it, for each picture. Only with the video in its own window
     // (Windows): on Linux a hidden page stopped the video from being drawn
     property <bool> covered: Over.video-win && (Ed.open || (Play.full && root.player-open));
@@ -502,24 +474,12 @@ export component AppWindow inherits Window {
     property <bool> mini: Ecm.open && Ecm.pv-row >= 0 && root.player-open && !Play.full && !Ed.open;
     property <length> mini-h: max(60px, Ecm.pv-h - 147px);
     property <length> mini-w: min(max(mini-h * 16 / 9, 400px), Ecm.pv-w - 278px);
-    // Home's player lies over the page, so it hides at once when Home is scrolled or left (the 0.4 s look closed it too late)
-    property <bool> home-left: root.inl && (root.view != "home" || Co.page != "");
-    out property <bool> inl-hidden: root.home-left || (root.inl && HomeState.scrolled);
-    changed home-left => { if (self.home-left && root.player-open) { Play.close(); } }
-    // 12 Nov 2026: Home's paused clip was started (its ▶, a click on it, Space - main.rs sets inline-active): the
-    // player's keys
-    property <bool> inl-act: Play.inline && Play.inline-active && root.player-open;
-    changed inl-act => {
-        if (self.inl-act) {
-            pv.take-focus();
-        }
-    }
-    out property <length> video-w: Ed.open ? ev.vw : Play.full ? root.width : mini ? mini-w : inl ? HomeState.hero-w : pw-norm;
-    out property <length> video-h: Ed.open ? ev.vh : Play.full ? (Play.overlay-ok ? root.height : root.height - 123px) : mini ? min(mini-h, mini-w * 9 / 16) : inl ? max(60px, HomeState.hero-h - 123px) : pw-norm * 9 / 16;
-    out property <length> video-x: Ed.open ? ev.vx : Play.full ? 0 : mini ? Ecm.pv-x + 12px : inl ? HomeState.hero-x : (root.width - pw-norm - (side-on ? 316px : 0px)) / 2;
-    out property <length> video-y: Ed.open ? ev.vy : Play.full ? 0 : mini ? Ecm.pv-y + 12px : inl ? HomeState.hero-y : max(64px, (root.height - block) / 2 + 51px);
+    out property <length> video-w: Ed.open ? ev.vw : Play.full ? root.width : mini ? mini-w : pw-norm;
+    out property <length> video-h: Ed.open ? ev.vh : Play.full ? (Play.overlay-ok ? root.height : root.height - 123px) : mini ? min(mini-h, mini-w * 9 / 16) : pw-norm * 9 / 16;
+    out property <length> video-x: Ed.open ? ev.vx : Play.full ? 0 : mini ? Ecm.pv-x + 12px : (root.width - pw-norm - (side-on ? 316px : 0px)) / 2;
+    out property <length> video-y: Ed.open ? ev.vy : Play.full ? 0 : mini ? Ecm.pv-y + 12px : max(64px, (root.height - block) / 2 + 51px);
     out property <bool> preview-on: player-open && !Ed.open && pv.preview-on;
-    // window coordinates (12 Nov 2026: Home's player sits inside Home's picture, not at 0,0 - the preview floated)
+    // window coordinates (the small player doesn't sit at 0,0)
     out property <length> preview-x: pv.x + pv.preview-x;
     out property <length> preview-y: pv.y + pv.preview-y;
     out property <length> preview-w: pv.pw;
@@ -530,10 +490,10 @@ export component AppWindow inherits Window {
 
     // ---------- prototype stats (in the sidebar card) ----------
     // Echo's sidebar status card (rec_core::draw_status)
-    in property <string> rail-state: "Starting…";
+    in property <bool> rail-bad;             // the recorder can't work: the card says why
+    in property <string> rail-state;
     in property <string> rail-mode;
-    in property <string> rail-sub;            // 29 Nov 2026: the line under the state ("Last 2 min · GPU", "Privacy mode")
-    in property <string> rail-time: "–:––";   // the buffer as m:ss while it records
+
     in property <string> rail-health;
     in property <int> rail-health-k;          // 0 ok (green) / 1 warn / 2 bad
     in property <bool> acct-signed;
@@ -541,7 +501,7 @@ export component AppWindow inherits Window {
     // the storage card's hover panel
     in property <bool> cloud-on;              // a cloud with known usage (Echo Cloud)
     in property <[CloudUse]> cloud-uses;      // the hover panel: every connected cloud on its own
-    in property <string> local-limit;         // "No limit" / "100 GB"
+    in property <string> local-limit;         // "100 GB", empty without one
     callback manage-cloud();
     // 29 Nov 2026 (it kept closing when clicked in): a button inside the drawer takes the hover from
     // stpop-ta, so it counts too
@@ -574,6 +534,8 @@ export component AppWindow inherits Window {
         dl.take-focus();
     }
 
+    // the picture behind the pages (a picture of one's own, or what Glass looks through at): src/look.rs
+    Backdrop { width: root.width; height: root.height; }
     // Echo's background effect (#bgfxc). 11 Nov 2026: it drew over the clip cards - now
     // BEHIND the pages (only in the gaps / see-through parts); the Settings page has its own copy (settings.slint)
     FxLayer {
@@ -589,19 +551,12 @@ export component AppWindow inherits Window {
         // header = title bar: 52 px, empty space drags the window, double-click maximizes,
         // Echo's own minimize / maximize / close on the right
         tbar := Rectangle {
+        // Glass: the bar is a pane 6 px under the window's top edge, so its middle is 3 px lower and everything on it goes along
+        property <length> dip: T.glass ? 3px : 0px;
         height: 52px;
-        // sketch D glow - a soft accent light from the top left, fading out to the right and down
-        background: T.rail;
-        clip: true;
-        // twice: less bright, and no hard edge where the bar meets the page - the glow now fades out
-        // completely toward the bar's bottom edge, so nothing is left to cut off there
-        Rectangle {
-            background: @linear-gradient(90deg, T.accent.with-alpha(0.15) 0%, T.accent.with-alpha(0.06) 28%, T.accent.with-alpha(0.0) 60%);
-        }
-        Rectangle {
-            background: @linear-gradient(180deg, T.rail.with-alpha(0.0) 0%, T.rail.with-alpha(0.55) 60%, T.rail 100%);
-        }
-        Rectangle { y: parent.height - 1px; height: 1phx; background: T.line; }
+        background: T.glass ? transparent : T.rail;
+        if T.glass: Pane { x: 6px; y: 6px; width: parent.width - 12px; height: parent.height - 6px; ox: 6px; oy: 6px; ww: root.win-ww; wh: root.win-hh; }
+        if !T.glass: Rectangle { y: parent.height - 1px; height: 1phx; background: T.line; }
         TouchArea {
             pointer-event(e) => {
                 if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down && root.custom-frame && !root.drag-on-move) {
@@ -622,28 +577,23 @@ export component AppWindow inherits Window {
         }
         // what the state and the game may take: the window without everything on the bar that has a fixed size. Long ones
         // pushed the window's own buttons off the edge in a narrow window (23 Dec 2026)
-        property <length> bar-room: root.win-ww - 412px - recbtn.width - savebtn.width - (root.custom-frame ? 147px : 24px) - (lost-on ? (lost-short ? 40px : lostw.preferred-width + 20px) : 0px);
+        property <length> bar-room: root.win-ww - 374px - savebtn.width - (root.custom-frame ? 147px + 2 * tbar.dip : 24px) - (lost-on ? (lost-short ? 40px : lostw.preferred-width + 20px) : 0px);
         property <bool> lost-on: root.rec-long-on && root.rec-lost >= 0;
         // no room for the words next to the state and the game: only the number, its tip says the rest
         property <bool> lost-short: root.win-ww < 1220px;
         lostw := Text { visible: false; text: Tr.t("Lost frames") + ": " + root.rec-lost; font-size: T.fs-s; }
-        tohome := HomeMark { x: 16px; width: 36px + brandname.preferred-width; frame: root.custom-frame; home => { root.page("Home"); } drag => { root.win-act("drag"); } }
+        tohome := HomeMark { x: 16px; y: tbar.dip; width: 36px + brandname.preferred-width; frame: root.custom-frame; home => { if (root.home-on) { root.page("Home"); } else { root.pick-filter("all"); Focus.back(); } } drag => { root.win-act("drag"); } }
         HorizontalLayout {
+            y: tbar.dip;
             height: 52px;
             padding-left: 16px;
-            padding-right: root.custom-frame ? 138px : 24px;
+            padding-right: root.custom-frame ? 138px + 2 * tbar.dip : 24px;
             spacing: 8px;
-            // Echo's logo in the theme's colours. The box behind it only makes the light around it
+            // the logo in the theme's colours
             Rectangle {
                 y: 12px;
                 width: 28px;
                 height: 28px;
-                border-radius: T.r-m;
-                background: T.g1;
-                drop-shadow-blur: 14px;
-                drop-shadow-offset-y: 4px;
-                drop-shadow-color: T.accent.with-alpha(tohome.has-hover ? 0.6 : 0.33);
-                animate drop-shadow-color { duration: 140ms; enabled: T.motion; }
                 Image { width: 100%; height: 100%; source: Fox.mark; }
             }
             // 21 Dec 2026: the app's name next to the logo, like the website's header. The page's name stood here and
@@ -671,34 +621,14 @@ export component AppWindow inherits Window {
                 y: (parent.height - self.height) / 2;
                 background: T.line;
             }
-            // 29 Nov 2026: the status sits on the bar - a dot and text,
-            // no pill; thin lines divide status | game | shortcuts
-            bst := Rectangle {
-                width: min(bstl.preferred-width, 260px, max(40px, tbar.bar-room - (root.rec-game != "" ? 28px : 0px))); // a long state ends in …
-                bstl := HorizontalLayout {
-                    // 18 px from the line on its left, the same as the lines on its right have
-                    padding-left: 10px;
-                    padding-right: 4px;
-                    spacing: 8px;
-                    Rectangle {
-                        y: (parent.height - 8px) / 2;
-                        width: 8px;
-                        height: 8px;
-                        border-radius: self.height / 2;
-                        background: root.rec-on ? T.ok : T.bad;
-                    }
-                    Text {
-                        text: Tr.t(root.rec-saving != "" ? root.rec-saving : root.rec-state);
-                        font-size: T.fs-s;
-                        color: T.muted;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                }
-                // the status opens the menu of what is recorded; it has the recorder's restart too (a double-click before)
-                HoverC { on: bsta.has-hover; border-radius: T.r-s; }
-                bsta := TouchArea { mouse-cursor: pointer; clicked => { scrmenu.show(); } }
-                scrmenu := PopupWindow {
+            // the status is a button (30 Dec 2026, it was a dot and words on the bar): the menu of what is recorded, with Record and the
+            // microphone in it
+            bst := StatusBtn {
+                y: 8px;
+                most: min(360px, max(90px, tbar.bar-room - (root.rec-game != "" ? 28px : 0px)));
+                ok: root.rec-on;
+                text: Tr.t(root.rec-saving != "" ? root.rec-saving : root.rec-state);
+                clicked => { scrmenu.show(); }                scrmenu := PopupWindow {
                     x: 0;
                     y: parent.height + 6px;
                     width: scbody.width;
@@ -729,7 +659,7 @@ export component AppWindow inherits Window {
                         height: 20px;
                         border-radius: T.r-s;
                         clip: true;
-                        background: root.rec-game-has-icon ? transparent : root.rec-game-off ? T.panel2 : @linear-gradient(135deg, #ff9a3c 0%, #ff4f7a 100%);
+                        background: root.rec-game-has-icon ? transparent : root.rec-game-off ? T.panel2 : T.accent;
                         if root.rec-game-has-icon: Image {
                             width: 20px;
                             height: 20px;
@@ -907,58 +837,6 @@ export component AppWindow inherits Window {
             }
             }
             Rectangle { horizontal-stretch: 1; }
-            // the mic: a click mutes it in clips (as before); the small arrow opens its menu
-            micbox := Rectangle {
-                y: 11px;
-                width: micl.preferred-width;
-                height: 30px;
-                micl := HorizontalLayout {
-                    IconBtn {
-                        size: 30px;
-                        icon-size: 16px;
-                        icon: root.rec-mic-off ? "M3 3l18 18 M9 9v2a3 3 0 0 0 5.1 2.1 M15 9.3V6a3 3 0 0 0-5.9-.8 M17 16.9A7 7 0 0 1 5 11 M19 11a7 7 0 0 1-.2 1.7 M12 18v3" : "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z M5 11a7 7 0 0 0 14 0 M12 18v3";
-                        icon-color: root.rec-mic-off ? T.bad : T.muted;
-                        tip: Tr.t(root.rec-mic-off ? "Mic muted - your voice isn't recorded (click to turn it on)" : "Mic on - click to mute it in your clips");
-                        clicked => { root.rec-act("mic"); }
-                    }
-                    IconBtn {
-                        width: 16px;
-                        height: 30px;
-                        icon: Ic.down;
-                        icon-size: 10px;
-                        tip: Tr.t("Mic options");
-                        clicked => { micmenu.show(); }
-                    }
-                }
-                micmenu := PopupWindow {
-                    x: parent.width - self.width;
-                    y: parent.height + 6px;
-                    width: mmbody.width;
-                    height: mmbody.height;
-                    close-policy: close-on-click-outside;
-                    mmbody := MicMenu {
-                        mic-use: root.rec-mic-use;
-                        ptt: root.rec-ptt;
-                        vol: root.rec-mic-vol;
-                        set-mic(v) => {
-                            root.rec-mic-use = v;
-                            S.set("mic", v ? "true" : "false");
-                        }
-                        set-ptt(v) => {
-                            root.rec-ptt = v;
-                            S.set("push_to_talk", v ? "true" : "false");
-                        }
-                        set-vol(v) => {
-                            root.rec-mic-vol = v;
-                            S.set("mic_volume", v);
-                        }
-                        audio-settings => {
-                            micmenu.close();
-                            root.rec-act("audioset");
-                        }
-                    }
-                }
-            }
             // the running recording's lost frames, like OBS's stats: quiet at 0, yellow from 1
             if tbar.lost-on: Rectangle {
                 width: tbar.lost-short ? 32px : lostt.preferred-width + 12px;
@@ -975,47 +853,9 @@ export component AppWindow inherits Window {
                     hover: lostta.has-hover;
                 }
             }
-            recbtn := BarBtn {
-                y: 8px;
-                // 11 Nov 2026: Record and Save clip the same size - both take the wider one, at least the
-                // width of "Stop · 10:00" so the button doesn't grow while a recording runs
-                width: max(132px, self.natural-w, savebtn.natural-w);
-                on: root.rec-long-on;
-                text: Tr.t(root.rec-long);
-                tip: Tr.t(root.rec-long-on ? "Stop and save the recording" : "Record everything until you stop");
-                // not greyed while it starts or saves: it reads "Starting…" / "Saving…" (a second click does nothing)
-                menu: true;
-                clicked => { root.rec-act("long"); }
-                menu-clicked => { recmenu.show(); }
-                recmenu := PopupWindow {
-                    x: parent.width - self.width;
-                    y: parent.height + 6px;
-                    width: rmbody.width;
-                    height: rmbody.height;
-                    close-policy: close-on-click-outside;
-                    rmbody := RecMenu {
-                        auto: root.rec-auto;
-                        paused: root.rec-paused;
-                        can-pause: root.rec-can-pause;
-                        set-auto(v) => {
-                            root.rec-auto = v;
-                            S.set("auto_record", v ? "true" : "false");
-                        }
-                        pause => {
-                            recmenu.close();
-                            root.rec-paused = !root.rec-paused;
-                            root.rec-act("pause");
-                        }
-                        rec-settings => {
-                            recmenu.close();
-                            root.rec-act("recset");
-                        }
-                    }
-                }
-            }
             savebtn := BarBtn {
                 y: 8px;
-                width: max(132px, self.natural-w, recbtn.natural-w);
+                width: max(132px, self.natural-w);
                 save: true;
                 text: Tr.t("Save clip");
                 tip: Tr.t(root.rec-tip != "" ? root.rec-tip : "Save the last moments now");
@@ -1030,20 +870,22 @@ export component AppWindow inherits Window {
         }
         // the window's own buttons sit on the right edge by themselves: nothing on the bar can push them out
         if root.custom-frame: HorizontalLayout {
-            x: parent.width - 138px;
-            width: 138px;
-            WinBtn { kind: "min"; clicked => { root.win-act("min"); } }
-            WinBtn { kind: root.win-max ? "restore" : "max"; clicked => { root.win-act("max"); } }
-            WinBtn { kind: "close"; clicked => { root.win-act("close"); } }
+            x: parent.width - self.width;
+            width: 138px + 2 * tbar.dip;
+            WinBtn { pill: T.glass; dip: tbar.dip; kind: "min"; clicked => { root.win-act("min"); } }
+            WinBtn { pill: T.glass; dip: tbar.dip; kind: root.win-max ? "restore" : "max"; clicked => { root.win-act("max"); } }
+            WinBtn { pill: T.glass; dip: tbar.dip; wider: 2 * tbar.dip; kind: "close"; clicked => { root.win-act("close"); } }
         }
         }
         HorizontalLayout {
             // ---------- .rail ----------
             Rectangle {
-                width: 264px;
-                background: T.rail;
+                width: root.rail-w;
+                clip: true;
+                background: T.glass ? transparent : T.rail;
+                if T.glass: Pane { x: 6px; y: 6px; width: parent.width - 12px; height: parent.height - 12px; ox: 6px; oy: 58px; ww: root.win-ww; wh: root.win-hh; }
                 // one screen pixel wide like the other lines (1 px at 115 % came out as 2 pixels and looked brighter)
-                Rectangle {
+                if !T.glass: Rectangle {
                     x: parent.width - 1phx;
                     width: 1phx;
                     background: T.line;
@@ -1055,42 +897,10 @@ export component AppWindow inherits Window {
                     padding-bottom: 14px;
                     spacing: 2px;
                     // .brandrow: moved into the title bar
-                    // Home, Library and Editor as one row of words over the sidebar's width (Settings is the gear at the bottom), so they don't read
-                    // as more list rows; a short colour bar under the open page slides over when you switch
-                    pagerow := Rectangle {
-                        height: 40px;
-                        property <bool> small: pw0.full-width + pw1.full-width + pw2.full-width > self.width - 28px;
-                        property <int> sel: root.view == "home" ? 0 : root.view == "settings" ? 3 : root.view == "editor" ? 2 : 1;
-                        HorizontalLayout {
-                            height: 36px;
-                            spacing: 2px;
-                            pw0 := PageWord {
-                                small: pagerow.small;
-                                label: Tr.t("Home");
-                                on: root.view == "home";
-                                clicked => { root.page("Home"); }
-                            }
-                            pw1 := PageWord {
-                                small: pagerow.small;
-                                label: Tr.t("Library");
-                                on: root.view == "library";
-                                clicked => { root.pick-filter("all"); Focus.back(); } // leaving Settings
-                            }
-                            pw2 := PageWord { small: pagerow.small; label: Tr.t("Editor"); on: root.view == "editor"; clicked => { root.page("Editor"); } }
-                        }
-                        Rectangle {
-                            y: 34px;
-                            height: 2px;
-                            opacity: parent.sel == 3 ? 0 : 1;
-                            animate opacity { duration: 120ms; enabled: T.motion; }
-                            border-radius: self.height / 2;
-                            x: parent.sel == 0 ? pw0.x + (pw0.width - pw0.text-width) / 2 : parent.sel == 2 ? pw2.x + (pw2.width - pw2.text-width) / 2 : pw1.x + (pw1.width - pw1.text-width) / 2;
-                            width: parent.sel == 0 ? pw0.text-width : parent.sel == 2 ? pw2.text-width : pw1.text-width;
-                            background: T.bar;
-                            animate x, width { duration: 240ms; easing: cubic-bezier(0.3, 0.7, 0.2, 1); enabled: T.motion; }
-                        }
-                    }
-                    // a thin line between the pages and the clip list, a little shorter than the row with soft ends
+                    // Library, Editor and Home, each with its picture (30 Dec 2026; they were one row of words)
+                    if root.home-on: NavBtn { page: true; slim: root.slim; label: Tr.t("Home"); icon: root.nav-icon("home", ""); on: root.view == "home"; clicked => { root.page("Home"); } }
+                    NavBtn { page: true; slim: root.slim; label: Tr.t("Library"); icon: root.nav-icon("lib", ""); on: root.view == "library" || root.view == "shots"; clicked => { root.pick-filter("all"); Focus.back(); } }
+                    NavBtn { page: true; slim: root.slim; label: Tr.t("Editor"); icon: root.nav-icon("edit", ""); on: root.view == "editor"; clicked => { root.page("Editor"); } }                    // a thin line between the pages and the clip list, a little shorter than the row with soft ends
                     VerticalLayout {
                         padding-top: 8px;
                         padding-bottom: 4px;
@@ -1098,7 +908,7 @@ export component AppWindow inherits Window {
                         padding-right: 10px;
                         Rectangle {
                             height: 1phx;
-                            background: @linear-gradient(90deg, T.line.with-alpha(0) 0%, T.line.with-alpha(0.85) 20%, T.line.with-alpha(0.85) 80%, T.line.with-alpha(0) 100%);
+                            background: T.line.with-alpha(0.85);
                         }
                     }
                     // The scrolling list's box: it starts 2px under Settings, and nothing in it is drawn above that.
@@ -1140,7 +950,7 @@ export component AppWindow inherits Window {
                             self.content-y = min(0px, max(-self.hidden, max(min(self.content-y, 30px - top), self.height - top - h - 30px)));
                         }
                         RowEdge {
-                            x: root.framed ? 1phx : 0; // next to the window's own line, not under it
+                            x: T.glass ? 7px : root.framed ? 1phx : 0; // (Glass: on the pane's edge) next to the window's own line, not under it
                             y: navfl.open-y - 9px;
                             height: 50px + 8px * navfl.air;
                             shown: root.view == "library" || root.view == "shots" || root.view == "editor";
@@ -1197,6 +1007,7 @@ export component AppWindow inherits Window {
                                     padding-right: 10px;
                                     padding-bottom: 6px;
                                     Text {
+                                        opacity: root.slim ? 0 : 1;
                                         text: Tr.t(n.section);
                                         height: 16.7px; // CSS line-height 1.45
                                         font-size: T.fs-xs;
@@ -1205,7 +1016,7 @@ export component AppWindow inherits Window {
                                         color: T.dim;
                                         horizontal-stretch: 1;
                                     }
-                                    if n.section == "FOLDERS": Text {
+                                    if n.section == "FOLDERS" && !root.slim: Text {
                                         text: "+";
                                         font-size: T.fs-l;
                                         color: pta.has-hover ? T.text : T.dim;
@@ -1228,7 +1039,9 @@ export component AppWindow inherits Window {
                                     depth: 0;
                                     made(t) => { root.folder-new("", t); }
                                 }
+                                if n.section == "FOLDERS" && root.slim: Rectangle { height: 0px; Rectangle { x: 10px; y: -16px; width: parent.width - 20px; height: 1phx; background: T.line; } }
                                 nbtn := NavBtn {
+                                    slim: root.slim;
                                     height: (32px + 8px * navfl.air) * nrow.there;
                                     visible: nrow.there > 0.01;
                                     opacity: max(0, nrow.there * 2 - 1); // gone before the row is too low for its word
@@ -1254,6 +1067,7 @@ export component AppWindow inherits Window {
                                     card-drop: n.folder != "" || n.id == "all";
                                     menu-real: n.real;
                                     menu-empty: n.count == "";
+                                    menu-own-icon: n.own-icon;
                                     kids: n.kids;
                                     open: n.open;
                                     fold => { root.folder-fold(n.folder); }
@@ -1334,10 +1148,11 @@ export component AppWindow inherits Window {
                     }
                     }
                     // #updcard (Echo: above the status card, margin-bottom 8)
-                    if Upd.on: UpdCard {
+                    if Upd.on && root.slim: NavBtn { page: true; slim: true; on: true; label: Tr.t(Upd.title); icon: "M12 4v11 M7 10.5l5 5 5-5 M5 20h14"; clicked => { Upd.clicked(); } }
+                    if Upd.on && !root.slim: UpdCard {
                         win-h: root.win-hh; // set from Rust (titlebar.rs): root.height here was a binding loop
                     }
-                    if root.invite-room: InviteCard { }
+                    if root.invite-room && !root.slim: InviteCard { }
                     if Upd.on || root.invite-room: Rectangle { height: 4px; } // + the column spacing (2 + 2) = Echo's margin-bottom 8
                     // the status card (where Echo shows the recorder). 29 Nov 2026: no box - a hairline on top, the state + a time that is the theme colour while it
                     // records, the space as the player's slanted ticks, me and Settings in the last row
@@ -1345,8 +1160,8 @@ export component AppWindow inherits Window {
                         // natural height: the nav list above takes the spare room, not this card
                         height: sc.preferred-height;
                         vertical-stretch: 0;
-                        // edge to edge: from the window's left edge up to the sidebar's right line
-                        Rectangle { x: -12px; y: 0; width: parent.width + 24px - 1px; height: 1phx; background: T.line; }
+                        // edge to edge: from the window's left edge up to the sidebar's right line (Glass: from rim to rim of the pane)
+                        Rectangle { x: T.glass ? -5px : -12px; y: 0; width: parent.width + (T.glass ? 10px : 23px); height: 1phx; background: T.line; }
                         // the whole card keeps the storage drawer (stpop, root level) open; as wide as the drawer above
                         // (the whole sidebar), so the mouse never falls in a gap
                         stkeep := TouchArea {
@@ -1359,47 +1174,42 @@ export component AppWindow inherits Window {
                         sthov := TouchArea {
                             x: -12px;
                             width: parent.width + 24px - 1px;
-                            y: pcrow.y + 7px;
-                            height: sc.preferred-height - pcrow.y - 7px - 40px;
+                            y: pcrow.y;
+                            height: sc.preferred-height - pcrow.y - 40px;
                         }
                         sc := VerticalLayout {
                             alignment: start;
-                            padding-left: 14px;
-                            padding-right: 14px;
+                            padding-left: root.slim ? 5px : 14px;
+                            padding-right: root.slim ? 5px : 14px;
                             padding-top: 14px;
                             spacing: 0px;
-                            HorizontalLayout {
-                                spacing: 8px;
+                            // without its words the sidebar shows a sign, the words are its tip
+                            if root.slim && (root.rail-bad || root.rail-health-k > 0): Rectangle {
+                                height: 34px;
+                                Icon { y: 2px; commands: "M12 4L21 19.5H3z M12 10v4.5 M12 17h.1"; stroke: root.rail-health-k == 2 ? #ff5c7a : #ffb84d; }
+                                sgn := TouchArea { }
+                                TipArea { side: true; hover: sgn.has-hover; text: root.rail-bad ? Tr.t(root.rail-state) + "\n" + Tr.t(root.rail-mode) : root.rail-health; }
+                            }
+                            if root.rail-bad && !root.slim: VerticalLayout {
+                                padding-bottom: 12px;
+                                spacing: 3px;
                                 Text {
                                     text: Tr.t(root.rail-state);
                                     font-size: T.fs-m;
                                     font-weight: 600 + T.fw;
-                                    color: T.text;
+                                    color: #ffb84d;
                                     overflow: elide;
-                                    horizontal-stretch: 1;
-                                    vertical-alignment: center;
                                 }
                                 Text {
-                                    text: root.rail-time;
-                                    font-family: "JetBrains Mono";
-                                    font-size: T.fs-s;
-                                    font-weight: root.rec-on ? 600 : 400;
-                                    color: root.rec-on ? T.accent : T.dim;
-                                    vertical-alignment: center;
-                                }
-                            }
-                            if root.rail-sub != "": VerticalLayout {
-                                padding-top: 3px;
-                                Text {
-                                    text: Tr.t(root.rail-sub);
+                                    width: stcard.width - 28px;
+                                    text: Tr.t(root.rail-mode);
                                     font-size: T.fs-s;
                                     color: T.muted;
-                                    overflow: elide;
+                                    wrap: word-wrap;
                                 }
-                            }
-                            // only problems stay in the card (stalled, low disk, GPU busy, cloud almost full)
-                            if root.rail-health-k > 0: HorizontalLayout {
-                                padding-top: 10px;
+                            }                            // only problems stay in the card (stalled, low disk, GPU busy, cloud almost full)
+                            if root.rail-health-k > 0 && !root.slim: HorizontalLayout {
+                                padding-bottom: 12px;
                                 spacing: 7px;
                                 Rectangle {
                                     width: 7px;
@@ -1422,28 +1232,20 @@ export component AppWindow inherits Window {
                                     horizontal-stretch: 1;
                                 }
                             }
-                            // this PC: the player's slanted ticks
-                            pcrow := HorizontalLayout {
-                                padding-top: 14px;
-                                spacing: 10px;
-                                Text {
-                                    text: Tr.t("This PC");
-                                    font-size: T.fs-s;
-                                    color: T.dim;
-                                    vertical-alignment: center;
+                            // the drive the clips are on, and their part of it
+                            pcrow := VerticalLayout {
+                                spacing: 5px;
+                                if root.slim: Rectangle { height: 22px; Icon { width: 19px; height: 19px; commands: "M6 5h12l3 8.5V18a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-4.5z M3 13.5h18 M17 16.3h.1"; stroke: root.storage-warn ? #ffb84d : T.muted; stroke-width: 1.6px; } }
+                                if !root.slim: HorizontalLayout {
+                                    spacing: 6px;
+                                    Text { text: Tr.t("Clips"); font-size: T.fs-s; color: T.dim; }
+                                    Text { text: root.storage-used; font-size: T.fs-s; color: T.text; horizontal-stretch: 1; }
+                                    Text { text: Tr.t(root.storage-right); font-size: T.fs-s; color: root.storage-warn ? #ffb84d : T.dim; }
                                 }
-                                SlantTicks {
+                                FillBar {
                                     frac: root.storage-frac;
-                                    lit: root.storage-frac >= 0.9 ? #ffb84d : T.accent;
-                                }
-                                Text {
-                                    text: root.storage-used;
-                                    font-family: "JetBrains Mono";
-                                    font-size: T.fs-s;
-                                    color: T.muted;
-                                    horizontal-alignment: right;
-                                    horizontal-stretch: 0;
-                                    vertical-alignment: center;
+                                    part: root.storage-part;
+                                    lit: root.storage-warn ? #ffb84d : T.accent;
                                 }
                             }
                             // me and Settings (never the email - the sidebar shows in screenshots / streams)
@@ -1453,6 +1255,9 @@ export component AppWindow inherits Window {
                                     community: Co.face;
                                     own: !Cm.links;
                                     signed: root.acct-signed;
+                                    slim: root.slim;
+                                    names-off: root.names-off;
+                                    names => { root.names-off = !root.names-off; root.set-names-off(root.names-off); }
                                     settings-on: root.view == "settings";
                                     open => { root.acct-open(); }
                                     settings => { root.page("Settings"); }
@@ -1517,55 +1322,6 @@ export component AppWindow inherits Window {
                         if (e.text == Key.Delete && Shots.picked-n > 0) {
                             Shots.del-picked();
                             return accept;
-                        }
-                    }
-                    // 11 Nov 2026: Home "Inbox" keys - act on the clip on show (home.slint): S Copy for Discord, L Share
-                    // link, E Trim / edit, K Keep, Delete, ← / → the pager. Only on Home, nothing open over it, no
-                    // Ctrl / Alt / Win; a held key doesn't repeat Keep / Delete / Copy.
-                    if (root.view == "home" && (!root.player-open || (Play.inline && !Play.full)) && !Dlg.open && !Ed.open && HomeState.cards.length > 0
-                        && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta) {
-                        // 11 Nov 2026: the clip plays inside Home's picture
-                        if (e.text == " " || e.text == Key.Return) {
-                            if (root.player-open) { Play.toggle-pause(); } else { HomeState.act("play"); }
-                            return accept;
-                        }
-                        if (root.player-open) {
-                            if (e.text == "f" || e.text == "F") { Play.toggle-full(); return accept; }
-                            if (e.text == "m" || e.text == "M") { Play.toggle-mute(); return accept; }
-                            if (e.text == Key.Escape && Play.inline-active) { Play.act("inline-stop"); return accept; }
-                        }
-                        if (e.text == Key.LeftArrow) {
-                            if (HomeState.can-prev) { HomeState.act("prev"); }
-                            return accept;
-                        }
-                        if (e.text == Key.RightArrow) {
-                            if (HomeState.can-next) { HomeState.act("next"); }
-                            return accept;
-                        }
-                        if (root.player-open && Play.inline-active) {
-                            // the clip plays in Home's picture: S / L / K are the player's (cut, +10 s, pause)
-                            if (e.text == "s" || e.text == "S" || e.text == "l" || e.text == "L" || e.text == "k" || e.text == "K") {
-                                pv.take-focus();
-                                if (e.text == "k" || e.text == "K") {
-                                    Play.toggle-pause();
-                                } else if (e.text == "l" || e.text == "L") {
-                                    Play.seek-rel(10);
-                                } else if (Play.h0 < 0) {
-                                    Play.h0 = Play.progress;
-                                    Play.h1 = Play.progress;
-                                } else {
-                                    Play.h1 = Play.progress;
-                                    Play.cut();
-                                }
-                                return accept;
-                            }
-                        }
-                        if (!e.repeat) {
-                            if (e.text == "s" || e.text == "S") { HomeState.act("copy"); return accept; }
-                            if (e.text == "l" || e.text == "L") { HomeState.link-key += 1; return accept; } // home.slint sharebtn
-                            if (e.text == "e" || e.text == "E") { HomeState.act("edit"); return accept; }
-                            if (e.text == "k" || e.text == "K") { HomeState.act("keep"); return accept; }
-                            if (e.text == Key.Delete) { HomeState.act("del"); return accept; }
                         }
                     }
                     if (root.view != "library" || root.player-open || Dlg.open) {
@@ -1638,14 +1394,7 @@ export component AppWindow inherits Window {
                     }
                     reject
                 }
-                // Echo's soft accent glow at the top of main (settings.slint TopGlow)
-                TopGlow {
-                    x: 0;
-                    y: 0;
-                    width: parent.width;
-                    height: parent.height;
-                    top: 0;
-                }
+
                 VerticalLayout {
                     // the page under the header: Home, or the library's toolbar + clips
                     Rectangle {
@@ -1844,6 +1593,13 @@ export component AppWindow inherits Window {
                                 chevron: true;
                                 clicked => { spop.show(); }
                             }
+                            groupbtn := FlatBtn {
+                                cross-axis-self-alignment: center;
+                                text: Tr.t(root.lib-group == "game" ? "By game" : root.lib-group == "none" ? "All together" : "By day");
+                                tip: Tr.t("How the clips are split");
+                                chevron: true;
+                                clicked => { gpop.show(); }
+                            }
                             // y: on a layout's own child is ignored (the line sat at the top): the line goes one level down
                             Rectangle {
                                 width: 1phx;
@@ -1902,6 +1658,43 @@ export component AppWindow inherits Window {
                                 icon: Ic.folder;
                                 tip: Tr.t("Open folder");
                                 clicked => { root.open-folder(); }
+                            }
+                        }
+                        gpop := PopupWindow {
+                            x: groupbtn.x;
+                            y: groupbtn.y + groupbtn.height + 4px;
+                            width: max(170px, groupbtn.width);
+                            height: gpl.preferred-height;
+                            MenuIn {
+                                background: T.panel;
+                                border-radius: T.r-l;
+                                border-width: 1phx;
+                                border-color: T.line;
+                                drop-shadow-blur: 40px;
+                                drop-shadow-offset-y: 14px;
+                                drop-shadow-color: #000000aa;
+                                EdgeLight { radius: parent.border-radius; panel: T.panel; accent: T.accent; }
+                                gpl := VerticalLayout {
+                                    padding: 6px;
+                                    MenuRow {
+                                        text: Tr.t("By day");
+                                        tick-room: true;
+                                        on: root.lib-group == "day";
+                                        clicked => { root.set-lib-group("day"); }
+                                    }
+                                    MenuRow {
+                                        text: Tr.t("By game");
+                                        tick-room: true;
+                                        on: root.lib-group == "game";
+                                        clicked => { root.set-lib-group("game"); }
+                                    }
+                                    MenuRow {
+                                        text: Tr.t("All together");
+                                        tick-room: true;
+                                        on: root.lib-group == "none";
+                                        clicked => { root.set-lib-group("none"); }
+                                    }
+                                }
                             }
                         }
                         spop := PopupWindow {
@@ -1998,7 +1791,7 @@ export component AppWindow inherits Window {
                                     width: grid.avail;
                                     height: 36px;
                                     border-radius: T.r-m;
-                                    background: @linear-gradient(90deg, T.text.with-alpha(0.05) 0%, T.text.with-alpha(0) 70%);
+                                    background: T.text.with-alpha(0.04);
                                     HorizontalLayout {
                                         padding-left: 14px;
                                         padding-right: 20px;
@@ -2103,12 +1896,12 @@ export component AppWindow inherits Window {
 
     // .pickbar: floats at the bottom while clips are selected
     if root.picked-n > 0 && !root.player-open && root.view == "library": pbar := Rectangle {
-        x: 264px + (root.width - 264px - self.width) / 2;
+        x: root.rail-w + (root.width - root.rail-w - self.width) / 2;
         y: root.height - self.height - 22px;
         width: pbl.preferred-width;
         // 27 Dec 2026: at the smallest window the words didn't fit in Russian, and with AV1 in German either (150 px = gaps, lines and the x)
         property <length> words: nt.preferred-width + cbt.full + mvb.full + fvt.full + (Cm.here ? 110px : 0px) + dlt.full + (Lib.av1-ok ? av1w.preferred-width + 49px : 0px) + 150px;
-        property <bool> short: self.words > root.width - 264px - 16px;
+        property <bool> short: self.words > root.width - root.rail-w - 16px;
         av1w := Text { visible: false; text: Tr.t("Convert to AV1"); font-size: T.fs-s; font-weight: 500 + T.fw; }
         height: 50px; // 8 + the 34 px tools + 8
         // 16 Dec 2026: a quiet panel with a hairline edge (it had an accent edge round outlined buttons)
@@ -2300,10 +2093,10 @@ export component AppWindow inherits Window {
     // ---------- settings (over the library column) ----------
     // under the header (title, recorder pill, hotkeys, Record / Save clip), like Echo
     sp := SettingsPage {
-        x: 264px;
+        x: root.rail-w;
         // the title bar is 52 px since custom bar (was the 68 px header)
         y: 52px;
-        width: root.width - 264px;
+        width: root.width - root.rail-w;
         height: root.height - 52px;
         visible: root.view == "settings";
         want-search => { snav.focus-search(); }
@@ -2335,7 +2128,7 @@ export component AppWindow inherits Window {
         clip: true;
         x: stcard.absolute-position.x - root.absolute-position.x - 12px;
         y: max(8px, stcard.absolute-position.y - root.absolute-position.y - self.height);
-        width: stcard.width + 24px - 1px; // up to the sidebar's right line
+        width: root.slim ? 264px : stcard.width + 24px - 1px; // up to the sidebar's right line
         height: stl.preferred-height;
         background: T.rail;
         // the shadow only goes up: one reaching down darkened the card's top line as it faded (it flickered)
@@ -2351,40 +2144,26 @@ export component AppWindow inherits Window {
             padding-top: 14px;
             padding-bottom: 12px;
             spacing: 0px;
-            Text {
-                text: Tr.t(root.rail-mode);
-                font-size: T.fs-s;
-                color: T.muted;
-                wrap: word-wrap;
-            }
-            VerticalLayout {
-                padding-top: 12px;
-                Text {
-                    text: Tr.t("On this PC");
-                    font-size: T.fs-s;
-                    color: T.muted;
-                }
-                HorizontalLayout {
-                    padding-top: 5px;
-                    spacing: 10px;
-                    SlantTicks {
-                        frac: root.storage-frac;
-                        lit: root.storage-frac >= 0.9 ? #ffb84d : T.accent;
+            for l in [
+                { name: "Your clips", size: root.storage-used, dot: 2 },
+                { name: "Everything else", size: root.storage-rest, dot: 1 },
+                { name: "Free", size: root.storage-free, dot: 0 },
+                { name: "Storage limit", size: root.local-limit, dot: -1 },
+            ]: VerticalLayout {
+                if l.size != "": HorizontalLayout {
+                    height: 22px;
+                    spacing: 8px;
+                    Rectangle {
+                        width: 8px;
+                        if l.dot >= 0: Rectangle {
+                            width: 8px;
+                            height: 8px;
+                            border-radius: 4px;
+                            background: l.dot == 2 ? T.accent : T.text.with-alpha(l.dot == 1 ? 0.28 : 0.10);
+                        }
                     }
-                    Text {
-                        text: root.storage-used;
-                        font-family: "JetBrains Mono";
-                        font-size: T.fs-s;
-                        color: T.muted;
-                        horizontal-alignment: right;
-                        horizontal-stretch: 0;
-                        vertical-alignment: center;
-                    }
-                }
-                Text {
-                    text: Tr.t("Storage limit: " + root.local-limit);
-                    font-size: T.fs-s;
-                    color: T.dim;
+                    Text { text: Tr.t(l.name); font-size: T.fs-s; color: T.muted; horizontal-stretch: 1; vertical-alignment: center; }
+                    Text { text: l.size; font-size: T.fs-s; color: T.text; vertical-alignment: center; }
                 }
             }
             // 10 Nov: every connected cloud on its own (Echo Cloud, Google Drive, …) - they were added together
@@ -2399,7 +2178,7 @@ export component AppWindow inherits Window {
                 HorizontalLayout {
                     padding-top: 5px;
                     spacing: 10px;
-                    SlantTicks {
+                    FillBar {
                         frac: cu.frac;
                         lit: cu.frac >= 0.9 ? #ffb84d : T.accent;
                     }
@@ -2481,11 +2260,10 @@ export component AppWindow inherits Window {
 
     // ---------- player ----------
     pv := PlayerView {
-        // 11 Nov 2026: inside Home's picture only that rectangle (Home stays usable around it)
-        x: root.mini ? Ecm.pv-x : root.inl ? HomeState.hero-x : 0;
-        y: root.mini ? Ecm.pv-y : root.inl ? HomeState.hero-y : 0;
-        width: root.mini ? Ecm.pv-w : root.inl ? HomeState.hero-w : root.width;
-        height: root.mini ? Ecm.pv-h : root.inl ? HomeState.hero-h : root.height;
+        x: root.mini ? Ecm.pv-x : 0;
+        y: root.mini ? Ecm.pv-y : 0;
+        width: root.mini ? Ecm.pv-w : root.width;
+        height: root.mini ? Ecm.pv-h : root.height;
         mini: root.mini;
         mini-esc => {
             if (Ecm.dd != "") {
@@ -2494,8 +2272,7 @@ export component AppWindow inherits Window {
                 Play.close();
             }
         }
-        // 12 Nov 2026: hidden while Home is scrolled down (it is drawn over the page and would cover the top bar)
-        visible: root.player-open && !Ed.open && !Ed.opening && !root.inl-hidden && (!Ecm.open || root.mini || Play.full); // Edit goes straight to the editor (11 Nov 2026); Home's clip isn't seen through the Storage window
+        visible: root.player-open && !Ed.open && !Ed.opening && (!Ecm.open || root.mini || Play.full); // Edit goes straight to the editor (11 Nov 2026)
         vx: root.video-x - self.x;
         vy: root.video-y - self.y;
         vw: root.video-w;
@@ -2551,7 +2328,7 @@ export component AppWindow inherits Window {
         hx: self.save ? savebtn.absolute-position.x
             : Tour.at == "card" ? grid.absolute-position.x + 28px
             : Tour.at == "keys" ? hkchips.absolute-position.x
-            : Tour.at == "record" ? micbox.absolute-position.x
+            : Tour.at == "record" ? bst.absolute-position.x
             : Tour.at == "find" ? fbtn.absolute-position.x
             : Tour.at == "pages" ? navbox.absolute-position.x
             : Tour.at == "me" ? sideme.absolute-position.x - 8px
@@ -2560,7 +2337,7 @@ export component AppWindow inherits Window {
         hy: self.save ? savebtn.absolute-position.y
             : Tour.at == "card" ? grid.absolute-position.y + (root.rows.length > 0 && root.rows[0].header != "" ? 70px : 0px)
             : Tour.at == "keys" ? hkchips.absolute-position.y + 12px
-            : Tour.at == "record" ? recbtn.absolute-position.y
+            : Tour.at == "record" ? bst.absolute-position.y
             : Tour.at == "find" ? fbtn.absolute-position.y
             : Tour.at == "pages" ? navbox.absolute-position.y + 6px
             : Tour.at == "me" ? sideme.absolute-position.y
@@ -2568,7 +2345,7 @@ export component AppWindow inherits Window {
         hw: self.save ? savebtn.width
             : Tour.at == "card" ? grid.card-w
             : Tour.at == "keys" ? self.keys
-            : Tour.at == "record" ? recbtn.absolute-position.x + recbtn.width - micbox.absolute-position.x
+            : Tour.at == "record" ? bst.width
             : Tour.at == "find" ? fbtn.width
             : Tour.at == "pages" ? navbox.width
             : Tour.at == "me" ? sideme.width + 16px
@@ -2576,7 +2353,7 @@ export component AppWindow inherits Window {
         hh: self.save ? savebtn.height
             : Tour.at == "card" ? grid.card-h
             : Tour.at == "keys" ? 28px
-            : Tour.at == "record" ? recbtn.height
+            : Tour.at == "record" ? bst.height
             : Tour.at == "find" ? fbtn.height
             : Tour.at == "pages" ? min(navbox.height - 6px, 23px + 10px * self.air + Co.rows.length * (34px + 8px * self.air))
             : Tour.at == "me" ? sideme.height

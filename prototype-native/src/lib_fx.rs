@@ -24,6 +24,9 @@ struct P {
 struct State {
     kind: String,
     still: bool,
+    /// Settings' two sliders, 1 = as it is drawn here
+    speed: f32,
+    amount: f32,
     parts: Vec<P>,
     size: (f32, f32),
     /// a still picture was drawn for this size / kind already
@@ -76,6 +79,12 @@ pub fn once(key: &str) -> bool {
     ui_get(key) == true
 }
 
+/// how fast and how many, in percent
+pub fn sliders() -> (f32, f32) {
+    let n = |k: &str| ui_get(k).as_f64().unwrap_or(100.0).clamp(20.0, 300.0) as f32;
+    (n("bgfx_speed"), n("bgfx_amount"))
+}
+
 fn load() -> (String, bool) {
     let v: serde_json::Value = crate::library::read_text(&file()).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     (v["bgfx"].as_str().unwrap_or("").to_string(), v["bgfx_still"].as_bool().unwrap_or(false))
@@ -113,6 +122,22 @@ pub fn set(key: &str, val: &str) -> bool {
             });
             true
         }
+        "bgfx_speed" | "bgfx_amount" => {
+            if let Ok(n) = val.parse::<f64>() {
+                ui_set(key, n.round().into());
+            }
+            let (speed, amount) = sliders();
+            ST.with(|s| {
+                let mut s = s.borrow_mut();
+                s.speed = speed / 100.0;
+                if s.amount != amount / 100.0 {
+                    s.amount = amount / 100.0;
+                    s.parts.clear();
+                    s.drawn = false;
+                }
+            });
+            true
+        }
         _ => false,
     }
 }
@@ -132,20 +157,20 @@ fn rnd(a: f32, b: f32) -> f32 {
 }
 
 /// Echo's make()
-fn make(kind: &str, w: f32, h: f32) -> Vec<P> {
-    let n = match kind {
+fn make(kind: &str, amount: f32, w: f32, h: f32) -> Vec<P> {
+    let n: usize = match kind {
         "stars" => 90,
         "fireflies" => 26,
         "leaves" => 22,
         "rain" => 110,
         _ => 70,
     };
-    (0..n)
-        .map(|_| P {
+    let one = || {
+        let mut p = P {
             x: rnd(0.0, w),
             y: rnd(0.0, h),
             r: match kind {
-                "stars" => rnd(0.5, 1.6),
+                "stars" => rnd(0.6, 1.9),
                 "fireflies" => rnd(1.5, 3.0),
                 "leaves" => rnd(4.0, 7.0),
                 _ => rnd(1.0, 2.6),
@@ -160,8 +185,14 @@ fn make(kind: &str, w: f32, h: f32) -> Vec<P> {
             },
             p: rnd(0.0, std::f32::consts::TAU),
             s: rnd(0.01, 0.04),
-        })
-        .collect()
+        };
+        // the sky moves one way, the big (near) stars faster
+        if kind == "stars" {
+            (p.vx, p.vy) = (-(0.10 + p.r * 0.34), 0.03 + p.r * 0.05);
+        }
+        p
+    };
+    (0..((n as f32 * amount).round() as usize).max(1)).map(|_| one()).collect()
 }
 
 fn rgba(r: f32, g: f32, b: f32, a: f32) -> slint::Color {
@@ -169,13 +200,13 @@ fn rgba(r: f32, g: f32, b: f32, a: f32) -> slint::Color {
 }
 
 /// Echo's frame(): move (unless Still) and turn every particle into a shape
-fn step(kind: &str, still: bool, parts: &mut [P], w: f32, h: f32, accent: slint::Color) -> Vec<crate::FxPart> {
+fn step(kind: &str, still: bool, speed: f32, parts: &mut [P], w: f32, h: f32, accent: slint::Color) -> Vec<crate::FxPart> {
     let mut out = Vec::with_capacity(parts.len());
     for q in parts.iter_mut() {
         if !still {
-            q.x += q.vx;
-            q.y += q.vy;
-            q.p += q.s;
+            q.x += q.vx * speed;
+            q.y += q.vy * speed;
+            q.p += q.s * speed;
             if kind == "fireflies" {
                 q.vx += rnd(-0.03, 0.03);
                 q.vy += rnd(-0.03, 0.03);
@@ -243,10 +274,12 @@ fn step(kind: &str, still: bool, parts: &mut [P], w: f32, h: f32, accent: slint:
 
 pub fn wire(app: &AppWindow) {
     let (kind, still) = load();
+    let (speed, amount) = sliders();
     ST.with(|s| {
         let mut s = s.borrow_mut();
         s.kind = kind;
         s.still = still;
+        (s.speed, s.amount) = (speed / 100.0, amount / 100.0);
     });
     MODEL.with(|m| app.global::<crate::Fx>().set_parts(m.clone().into()));
     let w = app.as_weak();
@@ -281,7 +314,7 @@ fn tick(a: &AppWindow) {
         let mut s = s.borrow_mut();
         if s.parts.is_empty() || (s.size.0 - w).abs() > 1.0 || (s.size.1 - h).abs() > 1.0 {
             // Echo: made again on resize
-            s.parts = make(&kind, w, h);
+            s.parts = make(&kind, s.amount, w, h);
             s.size = (w, h);
             s.drawn = false;
         }
@@ -289,7 +322,8 @@ fn tick(a: &AppWindow) {
             return None;
         }
         s.drawn = true;
-        Some(step(&kind, still, &mut s.parts, w, h, accent))
+        let speed = s.speed;
+        Some(step(&kind, still, speed, &mut s.parts, w, h, accent))
     });
     if let Some(shapes) = shapes {
         MODEL.with(|m| {

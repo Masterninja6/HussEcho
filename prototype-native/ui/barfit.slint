@@ -29,8 +29,7 @@ export component BarFit inherits Rectangle {
     re := W { text: Tr.t("Save"); }
     s1 := W { text: Tr.t("Save copy"); }
     s2 := W { text: Tr.t("Saving…"); }
-    vo := W { text: Tr.t("VOL"); font-size: T.fs-xs; letter-spacing: 1.4px; }
-    mu := W { text: Tr.t("MUTED"); font-size: T.fs-xs; letter-spacing: 1.4px; }
+
     // a small button = its word + BTN
     property <length> btn: 26px;
     // always there: play, Audio (as its icon), Cancel (as an x), Save, Save copy, fullscreen and the gaps between them
@@ -41,10 +40,10 @@ export component BarFit inherits Rectangle {
     property <length> need-cancel: self.least + ca.preferred-width + self.btn - 30px;
     property <length> need-sound: self.need-cancel + so.preferred-width + self.btn - 30px;
     property <length> need-range: self.need-sound + ra.preferred-width + 8px;
-    property <length> need-ticks: self.need-range + 71px + 4px;
-    property <length> need-total: self.need-ticks + of.preferred-width;
-    property <length> need-cut: self.need-total + le.preferred-width + 8px;
-    property <length> need-vol: self.need-cut + max(vo.preferred-width, mu.preferred-width) + 12px;
+    property <length> need-vol: self.need-range + 34px;
+    property <length> need-total: self.need-vol + of.preferred-width;
+    property <length> need-ticks: self.need-total + 92px + 4px;
+    property <length> need-cut: self.need-ticks + le.preferred-width + 8px;
     // in this order they come back when there's more room
     out property <bool> gif-on: self.bar >= self.need-gif;
     out property <bool> time-on: self.bar >= self.least;           // the strip above shows where the clip is

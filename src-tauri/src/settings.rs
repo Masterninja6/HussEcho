@@ -672,6 +672,8 @@ impl Settings {
         // made serde refuse the file = defaults: Videos\EchoClips, signed out, and the next save overwrote it all
         // 16 Dec 2026: a damaged file reads the copy from the last save (safesave.rs)
         let mut s: Self = crate::safesave::read(&Self::path()).and_then(|t| Self::from_text(&t)).unwrap_or_default();
+        // the switch for it is gone (30 Dec 2026): nobody can turn it off any more, so it is off
+        s.mic_mono = false;
         // sign-in token and keys are saved encrypted (see `secret`); older files have them in plain text
         let plain = [&s.ec_token, &s.r2_key, &s.r2_secret, &s.rclone_pass].iter()
             .any(|v| !v.is_empty() && !v.starts_with(secret::PFX) && !v.starts_with(secret::KS));

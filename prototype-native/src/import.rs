@@ -253,6 +253,81 @@ pub fn sources(clips_dir: &Path) -> Vec<Source> {
     v
 }
 
+thread_local! {
+    /// the setup's Old clips step: are the found folders ticked at first, and which ones were clicked since
+    static ALL: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    static CLICKED: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+}
+/// a tick's key in the setup: this and the folder's path
+pub const TICK: &str = "oldclips:";
+
+/// The setup opens. The first time everything found is ticked; opened again from Settings nothing is, so "Done" brings in nothing by itself.
+pub fn ticks_start(all: bool) {
+    ALL.with(|a| a.set(all));
+    CLICKED.with(|c| c.borrow_mut().clear());
+}
+fn ticked(path: &str) -> bool {
+    ALL.with(|a| a.get()) != CLICKED.with(|c| c.borrow().contains(path))
+}
+pub fn tick(path: &str, on: bool) {
+    CLICKED.with(|c| {
+        let mut c = c.borrow_mut();
+        if on == ALL.with(|a| a.get()) { c.remove(path) } else { c.insert(path.to_string()) };
+    });
+}
+/// the folders with clips to bring in: (key, app, label, folder, ticked)
+pub fn ticks(clips_dir: &Path) -> Vec<(String, String, String, String, bool)> {
+    let one = |s: Source| {
+        let path = s.path.to_string_lossy().to_string();
+        let (label, sub, _) = line(&s.app, &path, s.new, &crate::library::fmt_size(s.new_bytes), s.done);
+        (format!("{TICK}{path}"), s.app, label, sub, ticked(&path))
+    };
+    sources(clips_dir).into_iter().filter(|s| s.new > 0).map(one).collect()
+}
+/// the ticked ones, when the setup is done
+pub fn to_bring(clips_dir: &Path) -> Vec<(PathBuf, Only)> {
+    sources(clips_dir).into_iter().filter(|s| s.new > 0 && ticked(&s.path.to_string_lossy())).map(|s| (s.path, s.only)).collect()
+}
+
+/// The app's own icon, taken from its program when it is on this PC ("" = the first letter shows). Kept as a picture next to the games' icons.
+pub fn app_icon(app: &str) -> String {
+    let to = echo_core::recorder::app_dir_pub().join("icons").join(format!("app-{}.png", app.replace(' ', "-").to_lowercase()));
+    if !to.is_file() && !icon_from_exe(app, &to) {
+        return String::new();
+    }
+    to.to_string_lossy().into_owned()
+}
+#[cfg(not(windows))]
+fn icon_from_exe(_: &str, _: &Path) -> bool {
+    false
+}
+#[cfg(windows)]
+fn icon_from_exe(app: &str, to: &Path) -> bool {
+    let at: &[(&str, &str)] = match app {
+        "Medal" => &[("LOCALAPPDATA", r"Medal\Medal.exe")],
+        "SteelSeries Moments" => &[("ProgramFiles", r"SteelSeries\GG\SteelSeriesGG.exe")],
+        "Outplayed" | "Insights" => &[("ProgramFiles(x86)", r"Overwolf\OverwolfLauncher.exe"), ("ProgramFiles(x86)", r"Overwolf\Overwolf.exe")],
+        "OBS" => &[("ProgramFiles", r"obs-studio\bin\64bit\obs64.exe")],
+        "NVIDIA" => &[("ProgramFiles", r"NVIDIA Corporation\NVIDIA App\CEF\NVIDIA App.exe"), ("ProgramFiles", r"NVIDIA Corporation\NVIDIA GeForce Experience\NVIDIA GeForce Experience.exe")],
+        "AMD Software" => &[("ProgramFiles", r"AMD\CNext\CNext\RadeonSoftware.exe")],
+        "Segra" => &[("LOCALAPPDATA", r"Segra\Segra.exe")],
+        _ => &[],
+    };
+    const SIZE: i32 = 64;
+    for (var, rest) in at {
+        let Some(exe) = std::env::var_os(var).map(|d| PathBuf::from(d).join(rest)).filter(|p| p.is_file()) else { continue };
+        let Some(mut px) = echo_core::winutil::exe_icon_bgra(&exe.to_string_lossy(), SIZE) else { continue };
+        for p in px.chunks_exact_mut(4) {
+            p.swap(0, 2);
+        }
+        let _ = to.parent().map(std::fs::create_dir_all);
+        if image::RgbaImage::from_raw(SIZE as u32, SIZE as u32, px).is_some_and(|i| i.save(to).is_ok()) {
+            return true;
+        }
+    }
+    false
+}
+
 /// the app a line's button was for
 pub fn picked(clips_dir: &Path, act: &str) -> Option<Source> {
     sources(clips_dir).into_iter().find(|s| act == format!("import:{}:{}", s.app, s.path.to_string_lossy()))
@@ -297,6 +372,22 @@ fn line(app: &str, path: &str, new: usize, size: &str, done: usize) -> (String, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_setup_keeps_what_was_ticked() {
+        ticks_start(true);
+        assert!(ticked("a"));
+        tick("a", false);
+        assert!(!ticked("a") && ticked("b"));
+        tick("a", true);
+        assert!(ticked("a"));
+        // opened again from Settings: only what was picked
+        ticks_start(false);
+        assert!(!ticked("a"));
+        tick("a", true);
+        assert!(ticked("a") && !ticked("b"));
+        ticks_start(true);
+    }
 
     #[test]
     fn lines_are_whole_pack_texts() {

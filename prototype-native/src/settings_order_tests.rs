@@ -43,20 +43,16 @@ fn does(s: &Store, sec: &str) -> Vec<String> {
 #[test]
 fn nothing_got_lost_and_nothing_is_there_twice() {
     let mut s = store("all");
-    s.v.insert("theme".into(), json!("custom"));
-    s.v.insert("auto_clips".into(), json!(true));
-    s.v.insert("auto_cs2".into(), json!(true));
-    let here: [(&str, &[&str]); 11] = [
+    let here: [(&str, &[&str]); 10] = [
         ("hotkeys", &["hk:0", "hk_secs:0", "hkdel:0", "hkadd", "shot", "mark", "long", "mute", "show", "privacy", "voice_clip", "voicetest", "pad", "pad_seconds", "keys_on_clips", "keys_look"]),
-        ("audio", &["desktop_volume", "desktop_audio", "desktop_device", "mic_volume", "mic", "mic_device", "mic_denoise", "mic_mono", "app_tracks", "mix_mode", "vol_game", "mix_game", "vol_discord", "mix_discord", "vol_browser", "mix_browser", "vol_music", "mix_music", "voice_device", "appadd"]),
+        ("audio", &["desktop_volume", "desktop_audio", "desktop_device", "mic_volume", "mic", "mic_device", "mic_denoise", "app_tracks", "mix_mode", "vol_game", "mix_game", "vol_discord", "mix_discord", "vol_browser", "mix_browser", "vol_music", "mix_music", "voice_device", "appadd"]),
         ("games", &["rec_when", "idle_pause_min", "clear_after_clip", "fullscreen_games", "gameadd", "Minecraft", "gameremove:Minecraft"]),
-        ("auto", &["auto_clips", "auto_do", "auto_before", "auto_after", "auto_gap", "auto_pause", "auto_max", "auto_skip_own", "auto_tag", "auto_cs2", "auto_cs2_do"]),
         ("storage", &["clips_dir", "openclips", "pickclips", "max_storage_gb", "cleanup_days", "cleannow", "shrink_days", "shrink_old", "name_by_game", "game_folders", "sortclips", "import"]),
         ("sharing", &["copy_default", "discord_free_mb", "discord_basic_mb", "discord_nitro_mb", "discord_custom_mb"]),
         ("cloud", &["cloud:filen", "cloud:gdrive", "cloud:mega", "cloud:pcloud", "cloud:own"]),
-        ("appearance", &["langpick", "theme_accent", "theme_bg", "theme_hi", "themereset", "bgfx", "bgfx_still", "motion", "ui_scale", "lib_cols", "on_this_day", "hover_play"]),
-        ("notify", &["show_overlay", "auto_popup", "sound_volume", "sound_on_save", "sound:saved", "snd:saved", "sound_on_fail", "sound_on_mark", "sound_on_shot", "sound_on_stop", "auto_sound_on", "snd:auto", "sound:auto", "auto_volume"]),
-        ("app", &["start_with_windows", "start_minimized", "close_to_tray", "open_maximized", "caption_model", "caption_lang"]),
+        ("appearance", &["langpick", "theme_accent", "theme_bg", "theme_btn", "themereset", "look_corners", "lookpic", "bgfx", "bgfx_still", "motion", "ui_scale", "lib_cols", "home_page", "start_page", "on_this_day", "hover_play"]),
+        ("notify", &["show_overlay", "sound_volume", "sound_on_save", "sound:saved", "snd:saved", "sound_on_fail", "sound_on_mark", "sound_on_shot", "sound_on_stop"]),
+        ("app", &["start_with_windows", "start_minimized", "close_to_tray", "open_maximized"] ),
         ("help", &["play_cpu", "selftest", "sendlog", "restartrec", "tour", "welcome"]),
     ];
     let pages: Vec<(&str, Vec<String>)> = here.iter().map(|(p, _)| (*p, does(&s, p))).collect();
@@ -73,25 +69,6 @@ fn nothing_got_lost_and_nothing_is_there_twice() {
     assert_eq!(["hotkeys", "audio"].map(|p| does(&s, p).iter().any(|k| k == "push_to_talk")), [true, false]);
     #[cfg(windows)]
     assert!(does(&s, "app").iter().any(|k| k == "admin_when") && does(&s, "help").iter().any(|k| k == "fpstest") && does(&s, "games").iter().any(|k| k == "capture"));
-}
-
-/// what does nothing while its switch is off isn't on the page, and the search finds it with the reason
-#[test]
-fn what_does_nothing_is_only_in_the_search() {
-    let mut s = store("off");
-    s.sec = "auto".into();
-    let rows = |s: &Store| s.page().2.into_iter().flat_map(|b| b.3).collect::<Vec<_>>();
-    assert!(rows(&s).iter().all(|r| r.key == "auto_clips" || crate::autoclip::SOURCES.iter().any(|x| r.key == x.key)));
-    s.query = "most clips per game".into();
-    let found = rows(&s);
-    assert_eq!((found.len(), found[0].key.as_str(), found[0].dep, found[0].why.as_str()), (1, "auto_max", true, "Auto-clips are off"));
-    // one game that saves is enough for the lengths to count, also when all others only mark
-    s.query.clear();
-    s.v.extend([("auto_clips".to_string(), json!(true)), ("auto_do".into(), json!("mark")), ("auto_steam".into(), json!(true))]);
-    let has = |s: &Store, k: &str| rows(s).iter().any(|r| r.key == k);
-    assert!(has(&s, "auto_do") && !has(&s, "auto_before"));
-    s.v.insert("auto_steam_do".into(), json!("clip"));
-    assert!(has(&s, "auto_before") && has(&s, "auto_max"));
 }
 
 #[test]
@@ -116,7 +93,6 @@ fn the_search_knows_the_old_names_and_shows_a_key_once() {
         ("per-app tracks", "app_tracks"),
         ("auto-delete", "cleanup_days"),
         ("how big echo looks", "ui_scale"),
-        ("notice in the corner", "auto_popup"),
     ];
     for (old, key) in old {
         assert!(find(old).iter().any(|k| k == key), "{old}");
@@ -131,9 +107,6 @@ fn a_sounds_list_picks_the_built_in_one_or_asks_for_a_file() {
     assert_eq!(s.sound_pick("snd:saved", "pick").as_deref(), Some("soundpick:saved"));
     assert_eq!(s.sound_pick("snd:saved", "").as_deref(), Some("soundreset:saved"));
     assert_eq!(s.sound_pick("snd:saved", "own").as_deref(), Some(""));
-    assert_eq!((s.sound_pick("snd:auto", "saved").as_deref(), s.s("auto_sound")), (Some(""), "saved".into()));
-    assert_eq!((s.set("auto_sound_on", "false"), s.s("auto_sound")), (None, "off".into()));
-    assert_eq!((s.set("auto_sound_on", "true"), s.s("auto_sound")), (None, "auto".into()));
     let _ = std::fs::remove_file(&s.file);
 }
 

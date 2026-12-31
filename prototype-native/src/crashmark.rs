@@ -1,7 +1,7 @@
 //! After a crash, Echo's next update check says so once ("cr=1", no ID), so echoclip.link can count how many PCs each
 //! version crashed on and warn when a new version is worse (the crash-free rate per version). The panic hook leaves
 //! a small file; the update check takes it away. Nothing is sent when the anonymous numbers are off in Settings > App Settings.
-//! Also here: `off()` - a feature the server switched off (its update answer's "flags" list, see autoclip::set_flags).
+//! Also here: `off()` - a feature the server switched off (its update answer's "flags" list, see flags.rs).
 use std::path::{Path, PathBuf};
 
 fn mark_file() -> PathBuf {
@@ -130,7 +130,7 @@ fn off_name(feature: &str) -> String {
 /// has the server switched this feature off? A new risky feature checks this where it starts, so a bad one can be
 /// stopped from the admin page within minutes, without a new version.
 pub fn off(feature: &str) -> bool {
-    crate::autoclip::allowed(&off_name(feature))
+    crate::flags::allowed(&off_name(feature))
 }
 
 #[cfg(test)]

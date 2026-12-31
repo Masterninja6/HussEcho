@@ -302,7 +302,7 @@ export component EditorPage inherits Rectangle {
             height: 20px;
             spacing: 14px;
             Head { text: Tr.t("New edit"); }
-            Text { horizontal-stretch: 1; overflow: elide; font-size: T.fs-s; color: T.muted; vertical-alignment: center; text: EdHome.rows.length == 0 ? "" : Tr.t("They play in the order you click them."); }
+            Text { horizontal-stretch: 1; overflow: elide; font-size: T.fs-s; color: T.muted; vertical-alignment: center; text: EdHome.rows.length == 0 ? "" : Tr.t("Click clips in the order they should play, or double-click one to open it."); }
         }
         days := VerticalLayout {
             y: fl.top + 26px;
@@ -317,7 +317,7 @@ export component EditorPage inherits Rectangle {
                     width: root.in-w;
                     height: 36px;
                     border-radius: T.r-m;
-                    background: @linear-gradient(90deg, T.text.with-alpha(0.05) 0%, T.text.with-alpha(0) 70%);
+                    background: T.text.with-alpha(0.04);
                     HorizontalLayout {
                         padding-left: 14px;
                         padding-right: 20px;

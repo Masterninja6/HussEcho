@@ -19,6 +19,17 @@ fn main() {
     }
     packs += "];\n";
     std::fs::write(std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("packs.rs"), packs).unwrap();
+    // the game icons that come with the app (src/gamepic.rs): gameicons/<name in small letters and numbers>.png
+    println!("cargo:rerun-if-changed=gameicons");
+    let mut files: Vec<_> = std::fs::read_dir("gameicons").unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "png")).collect();
+    files.sort();
+    let mut list = String::from("static BUILT_IN: &[(&str, &[u8])] = &[\n");
+    for p in files {
+        let abs = std::fs::canonicalize(&p).unwrap();
+        list += &format!("    ({:?}, include_bytes!({:?})),\n", p.file_stem().unwrap().to_string_lossy(), abs.display().to_string());
+    }
+    list += "];\n";
+    std::fs::write(std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("gameicons.rs"), list).unwrap();
     // Windows: Echo's icon + version info in the exe (Explorer, taskbar, Properties > Details) - same fields as the
     // Tauri build's EchoClip.exe. An exe without them looks more suspicious to antivirus heuristics.
     println!("cargo:rerun-if-env-changed=ECHO_VERSION");

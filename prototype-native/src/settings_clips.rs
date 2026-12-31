@@ -63,11 +63,13 @@ impl Store {
         if crate::lib_set::av1_ok() {
             save.push(self.sw("shrink_av1", "Shrink with AV1", "About half the size for the same picture. Copies are still H.264, your own cloud gets the AV1 file."));
         }
+        // a heading's button without an action is only words: the total, and what is left on the drive
+        let left = echo_core::recorder::free_space(std::path::Path::new(&self.s("clips_dir"))).map(|b| format!("{} free", crate::library::fmt_size(b)));
+        let room = [Some(crate::library::fmt_size(self.total)), left].into_iter().flatten().collect::<Vec<_>>().join("  ·  ");
         (
             "Storage".into(),
             "Where your clips are and how much room they may take.".into(),
-            // a heading's button without an action is only words: the total
-            vec![bxb("What's using space", &crate::library::fmt_size(self.total), "", vec![usage]), bx("Clips folder", place), bx("Save space", save)],
+            vec![bxb("What's using space", &room, "", vec![usage]), bx("Clips folder", place), bx("Save space", save)],
             "Favourites are never deleted or shrunk.".into(),
         )
     }
@@ -125,7 +127,7 @@ impl Store {
         let discord = vec![
             self.sw("discord_presence", "Show in Discord", "\"Playing Echo\" with the game you're clipping and a Get Echo button."),
             gone(self.sw("discord_game_only", "Only while playing", ""), off, NO),
-            gone(self.sw("discord_details", "Show server and game mode", "Your FiveM server, and the mode in Counter-Strike 2 if its auto-clips are on."), off, NO),
+            gone(self.sw("discord_details", "Show server and game mode", "Your FiveM server."), off, NO),
         ];
         // HussEcho: no share links, no watermark of the original, no "Playing Echo" in Discord
         if !echo_core::net::ORIGINAL {

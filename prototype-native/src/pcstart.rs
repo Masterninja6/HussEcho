@@ -32,7 +32,7 @@ pub fn own_switch(v: &mut Map<String, Value>) {
 /// what the setup says when it closes before its step was looked at
 pub const SAID: &str = "Echo starts with your PC from now on. You can turn that off in Settings > App Settings.";
 pub fn unseen(steps: &[String], reached: i32, on: bool) -> bool {
-    on && steps.iter().position(|s| s == "Start with PC").is_some_and(|at| reached < at as i32)
+    on && steps.iter().position(|s| s == "Save key").is_some_and(|at| reached < at as i32)
 }
 
 /// Windows has a list of its own (Task Manager > Startup apps). Turned off there, the entry is kept but never run, and Echo's switch still
@@ -115,9 +115,9 @@ mod tests {
     #[test]
     fn skipping_the_setup_says_it() {
         let s = |l: &[&str]| l.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        let steps = s(&["Language", "Save key", "Start with PC", "Microphone"]);
+        let steps = s(&["Look", "First page", "Save key", "Mic and quality"]);
         assert!(unseen(&steps, 0, true) && unseen(&steps, 1, true));
-        assert!(!unseen(&steps, 2, true) && !unseen(&steps, 0, false) && !unseen(&s(&["Language"]), 0, true));
+        assert!(!unseen(&steps, 2, true) && !unseen(&steps, 0, false) && !unseen(&s(&["Look"]), 0, true));
     }
 
     #[test]

@@ -1,21 +1,19 @@
 // Echo's first-run setup ("Welcome to Echo") and the "Show me around" tour.
 // The setup is one step at a time: every step listed in a rail on the left (ticked once seen, click to jump), the
 // open step on the right. A step's controls are ordinary Settings rows (settings.rs section "setup"), drawn with the
-// Settings page's RowView, so every control writes settings.json the same way. The Language step and the one-time
-// language pick for people updating share one list (LangList). The tour = Echo's spotlight: dark around one hole + a bubble.
+// Settings page's RowView, so every control writes settings.json the same way. The language has a list of its own
+// (LangPickLayer), opened from the first step, from Settings and once for people updating. The tour = Echo's spotlight: dark around one hole + a bubble.
 import { EdgeLight } from "edgelight.slint";
 import { T, Btn, Icon, Ic } from "theme.slint";
 import { S, SBox, SRow, RowView } from "settings.slint";
-import { ChoicePair } from "community_choice.slint";
 import { PageBar } from "siderow.slint";
+import { Fox } from "foxmark.slint"; // the logo in the look's colour
 import { Tr } from "i18n.slint"; // app languages (src/i18n.rs)
 
 export struct SuStep {
     name: string,     // in the rail
     head: string,     // the step's heading on the right ("Your microphone")
     intro: string,
-    optional: bool,
-    lang: bool,       // the Language step: the language list instead of rows
     icon: string,     // an icon path (24 x 24)
 }
 
@@ -38,6 +36,7 @@ export global Su {
     in property <string> lang;       // the language in use
     in-out property <bool> pick-open; // the one-time language pick
     in-out property <bool> pick-settings; // opened from Settings: no "change it later in Settings" line
+    in-out property <bool> finished; // closed with "Done", not skipped: the ticked old clips come in
     callback done();
     callback pick-lang(string);
     callback lang-search(string);
@@ -54,11 +53,11 @@ export global Tour {
     callback skip();
 }
 
-// the open item's look (like the Settings menu, the Storage window has it too): an accent fade with a 2 px line on its left
+// the open item's look (like the Settings menu, the Storage window has it too): a tint of the colour with a 2 px line on its left
 export component LitBg inherits Rectangle {
     in property <bool> line: true; // only on something as low as a menu row; on a tall card it looks like a stray edge
     border-radius: T.r-m;
-    background: @linear-gradient(90deg, T.accent.with-alpha(0.22) 0%, T.accent.with-alpha(0.03) 100%);
+    background: T.accent.with-alpha(0.16);
     if root.line: Rectangle {
         x: 0;
         y: 8px;
@@ -161,7 +160,7 @@ component LangList inherits VerticalLayout {
 // one Quality preset in the setup (settings.rs "qopt"): radio, name, what it suits, what it records, its clip size
 component QualityRow inherits TouchArea {
     in property <SRow> r;
-    height: 70px;
+    height: 50px;
     mouse-cursor: pointer;
     clicked => { S.set("preset", root.r.key2); }
     if root.r.on: LitBg { }
@@ -210,17 +209,20 @@ component QualityRow inherits TouchArea {
                 }
                 Rectangle { horizontal-stretch: 1; }
             }
-            Text {
-                text: root.r.sub;
-                font-size: T.fs-s;
-                color: T.muted;
-                overflow: elide;
-            }
-            Text {
-                text: root.r.vtext;
-                font-size: T.fs-xs;
-                color: T.dim;
-                overflow: elide;
+            HorizontalLayout {
+                alignment: stretch;
+                Text {
+                    text: root.r.vtext;
+                    font-size: T.fs-s;
+                    color: T.muted;
+                }
+                Text {
+                    text: "  ·  " + root.r.sub;
+                    font-size: T.fs-s;
+                    color: T.dim;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
             }
         }
         VerticalLayout {
@@ -243,13 +245,175 @@ component QualityRow inherits TouchArea {
     }
 }
 
+// a found folder with old clips: its app's icon, how many there are, and a tick for bringing them along
+component OldRow inherits TouchArea {
+    in property <SRow> r;
+    height: 62px;
+    mouse-cursor: pointer;
+    accessible-role: checkbox;
+    accessible-checkable: true;
+    accessible-checked: root.r.on;
+    accessible-label: root.r.label;
+    clicked => { S.set(root.r.key, root.r.on ? "false" : "true"); }
+    Rectangle {
+        border-radius: T.r-m;
+        background: T.text.with-alpha(root.has-hover ? 0.05 : 0);
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 14px;
+        spacing: 14px;
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 36px;
+            height: 36px;
+            border-radius: T.r-m;
+            background: root.r.icon.width > 0 ? transparent : T.panel2;
+            clip: true;
+            if root.r.icon.width == 0: Text {
+                text: root.r.value;
+                font-size: T.fs-l;
+                font-weight: 700 + T.fw;
+                color: T.muted;
+            }
+            if root.r.icon.width > 0: Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.r.icon;
+                image-fit: contain;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.r.label;
+                font-size: T.fs-m;
+                font-weight: 600 + T.fw;
+                color: T.text;
+                overflow: elide;
+            }
+            Text {
+                text: root.r.sub;
+                font-size: T.fs-s;
+                color: T.muted;
+                overflow: elide;
+            }
+        }
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 20px;
+            height: 20px;
+            border-radius: T.r-s;
+            background: root.r.on ? T.accent : transparent;
+            border-width: root.r.on ? 0 : 1.5px;
+            border-color: T.dim;
+            if root.r.on: Icon {
+                width: 13px;
+                height: 13px;
+                commands: Ic.check;
+                stroke: T.on-accent;
+                stroke-width: 3px;
+            }
+        }
+    }
+}
+
+// Home or Library: a small drawing of each page, in the theme's own colours
+component StartCard inherits TouchArea {
+    in property <bool> library;
+    in property <bool> on;
+    in property <string> title;
+    in property <string> text;
+    mouse-cursor: pointer;
+    min-height: col.preferred-height;
+    accessible-role: radio-button;
+    accessible-checkable: true;
+    accessible-checked: self.on;
+    accessible-label: self.title;
+    accessible-action-default => { self.clicked(); }
+    Rectangle {
+        border-radius: T.r-l;
+        background: root.on ? T.accent.with-alpha(0.1) : T.text.with-alpha(root.has-hover ? 0.05 : 0.02);
+        border-width: root.on ? 2px : 1phx;
+        border-color: root.on ? T.accent : T.text.with-alpha(root.has-hover ? 0.2 : 0.1);
+    }
+    col := VerticalLayout {
+        y: 0;
+        width: root.width;
+        height: self.preferred-height;
+        padding: 10px;
+        padding-bottom: 16px;
+        spacing: 0px;
+        pic := Rectangle {
+            height: self.width * 0.62;
+            border-radius: T.r-m;
+            background: T.bg;
+            clip: true;
+            property <length> side: self.width * 0.2;
+            property <length> gap: 6px;
+            Rectangle { x: 0; width: parent.side; background: T.rail; }
+            // Home: rows with a heading each. Library: one even wall of clips
+            if !root.library: hm := Rectangle {
+                x: pic.side;
+                width: pic.width - pic.side;
+                property <length> tw: (self.width - 5 * pic.gap) / 4;
+                for row in 2: Rectangle {
+                    y: 12px + row * (parent.height - 16px) / 2;
+                    height: (parent.height - 16px) / 2;
+                    Rectangle { x: pic.gap * 1.5; y: 0; width: 34%; height: 5px; border-radius: self.height / 2; background: T.text.with-alpha(0.35); }
+                    for i in (row == 0 ? 4 : 3): Rectangle {
+                        x: pic.gap + i * (hm.tw + pic.gap);
+                        y: 11px;
+                        width: hm.tw;
+                        height: self.width * 0.6;
+                        border-radius: T.r-s;
+                        background: row == 0 && i == 0 ? T.accent.with-alpha(0.75) : T.text.with-alpha(0.13);
+                    }
+                }
+            }
+            if root.library: Rectangle {
+                x: pic.side;
+                width: pic.width - pic.side;
+                property <length> tw: (self.width - 5 * pic.gap) / 4;
+                for i in 16: Rectangle {
+                    x: pic.gap + mod(i, 4) * (parent.tw + pic.gap);
+                    y: 10px + floor(i / 4) * (self.height + pic.gap);
+                    width: parent.tw;
+                    height: self.width * 0.6;
+                    border-radius: T.r-s;
+                    background: i == 0 ? T.accent.with-alpha(0.75) : T.text.with-alpha(0.13);
+                }
+            }
+        }
+        Rectangle { height: 14px; }
+        Text {
+            text: root.title;
+            font-size: T.fs-l;
+            font-weight: 600 + T.fw;
+            color: T.text;
+            horizontal-alignment: center;
+        }
+        Rectangle { height: 4px; }
+        Text {
+            text: root.text;
+            font-size: T.fs-s;
+            color: T.muted;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}
+
 export component SetupLayer inherits Rectangle {
     visible: Su.open;
     // 11 Nov 2026: the window's title bar (top-h tall) stays live while the setup is open - drag, minimise, maximise,
     // close (like the player, player.slint dim-y). The dim, the click blocker and the key scope start below it.
     in property <length> top-h: 52px;
     property <int> n: Su.boxes.length;
-    property <bool> is-lang: Su.steps[Su.step].lang;
+    // the first step shows the look on the app behind it
+    property <bool> see-through: Su.step == 0;
     function go(i: int) {
         Su.step = max(0, min(root.n - 1, i));
         Su.reached = max(Su.reached, Su.step);
@@ -258,7 +422,8 @@ export component SetupLayer inherits Rectangle {
     Rectangle {
         y: root.top-h;
         height: root.height - root.top-h;
-        background: #000000d0;
+        background: root.see-through ? #00000050 : #000000d0;
+        animate background { duration: 160ms; enabled: T.motion; }
     }
     TouchArea {   // clicks never reach the app behind
         y: root.top-h;
@@ -290,13 +455,12 @@ export component SetupLayer inherits Rectangle {
             accept
         }
     }
-    // 880 x 580, smaller in a small window (the smallest Echo window is 1060 x 600)
+    // 880 x 640, smaller in a small window (the smallest Echo window is 1060 x 600)
     // darker than a menu: this one fills most of the window
     property <color> ground: T.panel.mix(T.bg, 0.35);
     card := Rectangle {
         width: min(880px, root.width - 40px);
-        // 10 Dec 2026: 620 (was 580) - with ten steps "Skip setup" sat right under the last one (nine at most since 24 Dec 2026, settings_auto_tests.rs)
-        height: min(620px, root.height - root.top-h - 40px);
+        height: min(640px, root.height - root.top-h - 40px);
         x: (root.width - self.width) / 2;
         y: root.top-h + (root.height - root.top-h - self.height) / 2;
         background: root.ground;
@@ -309,7 +473,7 @@ export component SetupLayer inherits Rectangle {
         rail := Rectangle {
             x: 0;
             width: 248px;
-            background: @linear-gradient(180deg, T.accent.mix(root.ground, 0.07) 0%, root.ground 45%);
+            background: T.rail;
             Rectangle {
                 x: parent.width - 1px;
                 width: 1phx;
@@ -326,7 +490,7 @@ export component SetupLayer inherits Rectangle {
                     padding-bottom: 20px;
                     spacing: 11px;
                     Image {
-                        source: @image-url("echo-icon.png");
+                        source: Fox.mark;
                         width: 32px;
                         height: 32px;
                     }
@@ -346,37 +510,9 @@ export component SetupLayer inherits Rectangle {
                         }
                     }
                 }
-                // Basics, then the optional steps under their own heading - no numbers or step count, so the
-                // setup reads as a few short things to set rather than a long list
-                HorizontalLayout {
-                    padding-left: 10px;
-                    Text {
-                        text: Tr.t("BASICS");
-                        font-size: T.fs-xs;
-                        font-weight: 600 + T.fw;
-                        letter-spacing: 1px;
-                        color: T.dim;
-                        height: 22px;
-                        vertical-alignment: top;
-                    }
-                }
                 for s[i] in Su.steps: VerticalLayout {
-                    if s.optional && i > 0 && !Su.steps[i - 1].optional: HorizontalLayout {
-                        padding-left: 10px;
-                        Text {
-                            text: Tr.t("OPTIONAL");
-                            font-size: T.fs-xs;
-                            font-weight: 600 + T.fw;
-                            letter-spacing: 1px;
-                            color: T.dim;
-                            height: card.height < 600px ? 28px : 36px;
-                            vertical-alignment: bottom;
-                        }
-                    }
-                    if s.optional && i > 0 && !Su.steps[i - 1].optional: Rectangle { height: 6px; }
                     st := TouchArea {
-                        // a short window (the card under 600 px): smaller rows, so "Skip setup" still fits under the last step
-                        height: card.height < 540px ? 28px : card.height < 600px ? 30px : 34px;
+                        height: 36px;
                         mouse-cursor: pointer;
                         clicked => { root.go(i); }
                         property <bool> on: i == Su.step;
@@ -425,7 +561,7 @@ export component SetupLayer inherits Rectangle {
                     skt := Text {
                         x: 10px;
                         width: parent.width - 20px;
-                        text: Tr.t("Skip setup - set everything up in Settings later");
+                        text: Tr.t("Skip - it's all in Settings too");
                         font-size: T.fs-s;
                         color: skip.has-hover ? T.text : T.dim;
                         wrap: word-wrap;
@@ -465,8 +601,7 @@ export component SetupLayer inherits Rectangle {
                         wrap: word-wrap;
                     }
                     Rectangle { height: 18px; }
-                    if root.is-lang: LangList { }
-                    if !root.is-lang: VerticalLayout {
+                    VerticalLayout {
                         for r[i] in Su.boxes[Su.step].rows: VerticalLayout {
                             if r.kind == "qopt": VerticalLayout {
                                 padding-bottom: 4px;
@@ -501,8 +636,34 @@ export component SetupLayer inherits Rectangle {
                                     horizontal-stretch: 1;
                                 }
                             }
-                            if r.kind == "copair": ChoicePair { yes: r.on; pick(v) => { S.set(r.key, v ? "true" : "false"); } }
-                            if r.kind != "qopt" && r.kind != "qnote" && r.kind != "copair" && r.kind != "try": RowView {
+                            if r.kind == "qhead": Text {
+                                height: 38px;
+                                text: r.label;
+                                font-size: T.fs-l;
+                                font-weight: 700 + T.fw;
+                                color: T.text;
+                                vertical-alignment: center;
+                            }
+                            if r.kind == "tick": OldRow { r: r; }
+                            if r.kind == "startpair": HorizontalLayout {
+                                spacing: 16px;
+                                StartCard {
+                                    horizontal-stretch: 1;
+                                    title: Tr.t("Home");
+                                    text: Tr.t("New clips, edits you left half done and your games.");
+                                    on: r.value != "library";
+                                    clicked => { S.set(r.key, "home"); }
+                                }
+                                StartCard {
+                                    horizontal-stretch: 1;
+                                    library: true;
+                                    title: Tr.t("Library");
+                                    text: Tr.t("All your clips, right away.");
+                                    on: r.value == "library";
+                                    clicked => { S.set(r.key, "library"); }
+                                }
+                            }
+                            if r.kind != "qopt" && r.kind != "qnote" && r.kind != "qhead" && r.kind != "tick" && r.kind != "startpair" && r.kind != "try": RowView {
                                 r: r;
                                 last: i == Su.boxes[Su.step].rows.length - 1;
                             }
@@ -533,6 +694,7 @@ export component SetupLayer inherits Rectangle {
                         text: Tr.t(Su.step >= root.n - 1 ? "Done" : "Next");
                         clicked => {
                             if (Su.step >= root.n - 1) {
+                                Su.finished = true;
                                 Su.done();
                             } else {
                                 root.go(Su.step + 1);
@@ -595,7 +757,7 @@ export component LangPickLayer inherits Rectangle {
             Rectangle {
                 height: 44px;
                 Image {
-                    source: @image-url("echo-icon.png");
+                    source: Fox.mark;
                     width: 44px;
                     height: 44px;
                 }

@@ -28,6 +28,23 @@ pub fn parse(cmd: &str) -> Option<f64> {
     }
 }
 
+/// while Space or the mouse is held: 2x, or twice of what is faster than that already
+pub fn held(now: f32) -> f32 {
+    if now < 2.0 { 2.0 } else { (now * 2.0).min(4.0) }
+}
+
+/// "2x >>" in a small dark pill at the top of the video, as mpv draws it (ASS; the same as in player.slint). `w` = the video's width in px
+pub fn pill(x: f32, w: f64) -> String {
+    let (l, r, t, b) = ((w / 2.0).round() - 30.0, (w / 2.0).round() + 30.0, 14.0, 40.0);
+    let (rad, k) = (13.0, 7.2); // round ends: k = how far a curve's handles reach
+    let (li, ri, mid) = (l + rad, r - rad, (t + b) / 2.0);
+    let shape = format!("m {li} {t} l {ri} {t} b {} {t} {r} {} {r} {mid} b {r} {} {} {b} {ri} {b} l {li} {b} b {} {b} {l} {} {l} {mid} b {l} {} {} {t} {li} {t}", ri + k, mid - k, mid + k, ri + k, li - k, mid + k, mid - k, li - k);
+    let (a, up, down) = (l + 34.0, mid - 4.5, mid + 4.5);
+    let arrows = format!("m {a} {up} l {} {mid} {a} {down} m {} {up} l {} {mid} {} {down}", a + 7.5, a + 7.5, a + 15.0, a + 7.5);
+    let draw = "\\an7\\pos(0,0)\\bord0\\shad0\\p1";
+    format!("{{{draw}\\1c&H000000&\\1a&H61&}}{shape}\n{{\\an4\\pos({},{mid})\\bord0\\shad0\\fnSegoe UI\\b1\\fs17\\1c&HFFFFFF&}}{x}x\n{{{draw}\\1c&HFFFFFF&}}{arrows}", l + 11.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

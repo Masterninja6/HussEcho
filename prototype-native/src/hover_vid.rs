@@ -27,15 +27,12 @@ static CHILD: Mutex<Option<Child>> = Mutex::new(None);
 /// At most 960 px wide (Home's big clip): the GPU scales it up when it is drawn (the still under it stays sharp at
 /// full size). ffmpeg at 1152..1920 wide cost 35-54 % of one core.
 pub const HERO_MAX_W: u32 = 960;
-pub fn size_for(a: &AppWindow, row: i32) -> (u32, u32) {
+pub fn size_for(a: &AppWindow) -> (u32, u32) {
     let hv = a.global::<HoverVid>();
     let sf = a.window().scale_factor();
     let (lw, lh) = (hv.get_want_w(), hv.get_want_h());
     let (mut w, mut h) = if lw >= 16.0 && lh >= 9.0 {
         (lw * sf, lh * sf)
-    } else if row as usize == crate::library::HOME_BASE {
-        let w = a.global::<crate::HomeState>().get_hero_w() * sf;
-        (w, w * 9.0 / 16.0)
     } else {
         return (W, H);
     };

@@ -6,7 +6,7 @@ use crate::{AppWindow, MonBox, Mons, Play, Player};
 use echo_core::recorder::mp4box::{TrackBytes, VideoTrack};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::path::{Path, PathBuf};
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::{Cell, RefCell}, rc::Rc};
 
 /// the widest and highest picture NVENC makes as H.264
 const MOST: f64 = 4096.0;
@@ -22,13 +22,25 @@ pub struct Mon {
     /// its picture in the clip
     pub w: u32,
     pub h: u32,
+    /// from when to when it has a picture: 0 to forever, unless it was switched on or off while recording (30 Dec 2026)
+    pub from: f64,
+    pub to: f64,
+}
+impl Mon {
+    fn has(&self, t: f64) -> bool {
+        t >= self.from - 0.05 && t < self.to
+    }
+    /// it has a picture all through [a, b]
+    fn covers(&self, a: f64, b: f64) -> bool {
+        self.from <= a + 0.02 && self.to >= b - 0.02
+    }
 }
 
 /// The fast MP4 reader can return a valid-looking prefix. For a destructive save or a
 /// clipboard export require ffprobe to independently enumerate every video stream.
 pub fn inspect(ff: &Path, clip: &Path) -> Result<Vec<VideoTrack>, String> {
     let out = crate::edrender::hidden_cmd(&crate::edrender::ffprobe(ff))
-        .args(["-v", "error", "-select_streams", "v", "-show_entries", "stream=width,height:stream_tags=handler_name", "-of", "json"])
+        .args(["-v", "error", "-select_streams", "v", "-show_entries", "stream=width,height,start_time,duration:stream_tags=handler_name:format=start_time,duration", "-of", "json"])
         .arg(clip).output().map_err(|e| format!("Couldn't inspect the video tracks: {e}"))?;
     if out.status.success() && out.stderr.is_empty() {
         if let Some(v) = checked_tracks(&out.stdout) { return Ok(v); }
@@ -40,11 +52,17 @@ fn checked_tracks(bytes: &[u8]) -> Option<Vec<VideoTrack>> {
     let data: serde_json::Value = serde_json::from_slice(bytes).ok()?;
     let streams = data["streams"].as_array()?;
     if streams.is_empty() { return None; }
+    let secs = |v: &serde_json::Value| v.as_str().and_then(|s| s.parse::<f64>().ok()).filter(|t| t.is_finite());
+    let zero = secs(&data["format"]["start_time"]).unwrap_or(0.0);
+    let end = secs(&data["format"]["duration"]);
     streams.iter().map(|s| {
         let w = u32::try_from(s["width"].as_u64()?).ok()?;
         let h = u32::try_from(s["height"].as_u64()?).ok()?;
+        // a clip's pictures never start or end quite together: less than this is no gap
+        let from = (secs(&s["start_time"]).unwrap_or(zero) - zero).max(0.0);
+        let to = secs(&s["duration"]).map(|d| from + d).filter(|t| end.is_some_and(|e| *t < e - 0.35)).unwrap_or(f64::INFINITY);
         (w > 0 && h > 0).then(|| VideoTrack {
-            name: s["tags"]["handler_name"].as_str().unwrap_or_default().into(), w, h
+            name: s["tags"]["handler_name"].as_str().unwrap_or_default().into(), w, h, from: if from < 0.35 { 0.0 } else { from }, to
         })
     }).collect()
 }
@@ -76,6 +94,8 @@ pub fn read(tracks: &[VideoTrack]) -> Vec<Mon> {
             at: at.unwrap_or((right, 0, t.w.max(2), t.h.max(2))),
             w: t.w.max(2),
             h: t.h.max(2),
+            from: t.from,
+            to: t.to,
         });
     }
     out
@@ -126,6 +146,37 @@ pub fn graph(mons: &[Mon], on: &[usize], input: impl Fn(usize) -> String) -> Str
     g.join(";")
 }
 
+/// The same picture for mpv while only the `live` ones of `on` have one: the others' places are black. The ones without a picture mustn't
+/// be in it at all: mpv would read the whole file for the first one, and jump to where it starts.
+fn graph_live(mons: &[Mon], on: &[usize], live: &[usize]) -> String {
+    let t = tiles(mons, on);
+    let (w, h) = (t.iter().map(|q| q.1 + q.3).max().unwrap_or(2), t.iter().map(|q| q.2 + q.4).max().unwrap_or(2));
+    let l: Vec<_> = t.iter().filter(|q| live.contains(&q.0)).collect();
+    let mut g = vec![];
+    for (n, (i, x, y, tw, th)) in l.iter().enumerate() {
+        let out = if n + 1 == l.len() { "vo".to_string() } else { format!("c{n}") };
+        if n == 0 {
+            g.push(format!("[vid{}]scale={tw}:{th},setsar=1,pad={w}:{h}:{x}:{y}:black[{out}]", i + 1));
+        } else {
+            g.push(format!("[vid{}]scale={tw}:{th},setsar=1[mon{i}]", i + 1));
+            g.push(format!("[c{}][mon{i}]overlay={x}:{y}[{out}]", n - 1));
+        }
+    }
+    g.join(";")
+}
+
+/// what mpv shows of the picked monitors at `t`: the graph, the track without one (0 = no picture, only the sound)
+fn shown(mons: &[Mon], on: &[usize], t: f64) -> (String, usize) {
+    let live: Vec<usize> = on.iter().copied().filter(|i| mons.get(*i).is_some_and(|m| m.has(t))).collect();
+    if live.len() == on.len() {
+        return (graph(mons, on, |i| format!("[vid{}]", i + 1)), on.first().map_or(1, |i| i + 1));
+    }
+    if live.is_empty() {
+        return (String::new(), 0);
+    }
+    (graph_live(mons, on, &live), live[0] + 1)
+}
+
 /// What saving keeps of a clip with several monitors
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pick {
@@ -136,6 +187,10 @@ impl Pick {
     /// the one monitor that stays, None = several in one picture
     pub fn one(&self) -> Option<usize> {
         (self.on.len() == 1).then(|| self.on[0])
+    }
+    /// the one monitor that stays can be copied as it is: it has a picture all through [a, b]
+    pub fn copies(&self, a: f64, b: f64) -> bool {
+        self.one().is_some_and(|i| self.mons.get(i).is_none_or(|m| m.covers(a, b)))
     }
     fn names(&self, on: bool) -> String {
         list(&(0..self.mons.len()).filter(|i| self.on.contains(i) == on).map(|i| self.mons[i].name.clone()).collect::<Vec<_>>())
@@ -149,9 +204,21 @@ impl Pick {
         }
         s
     }
-    /// ffmpeg: the graph for several monitors, with `then` (more filters) after it; the picture comes out as `[vo]`
-    pub fn ff_graph(&self) -> String {
-        graph(&self.mons, &self.on, |i| format!("[0:v:{i}]"))
+    /// ffmpeg: the graph for [a, b] of the clip (`-ss a` before it); the picture comes out as `[vo]`. A monitor is black where it wasn't
+    /// recorded, as the player shows it
+    pub fn ff_graph(&self, a: f64, b: f64) -> String {
+        let input = |i: usize| {
+            let Some(m) = self.mons.get(i) else { return format!("[0:v:{i}]") };
+            let (late, early) = ((m.from.min(b) - a).max(0.0), (b - m.to.max(a)).max(0.0));
+            if late < 0.02 && early < 0.02 {
+                return format!("[0:v:{i}]");
+            }
+            format!("[0:v:{i}]setpts=PTS-STARTPTS,tpad=start_duration={late:.3}:stop_duration={early:.3}:color=black,")
+        };
+        match self.one() {
+            Some(i) => format!("{}null[vo]", input(i)),
+            None => graph(&self.mons, &self.on, input),
+        }
     }
 }
 fn list(n: &[String]) -> String {
@@ -164,7 +231,13 @@ fn list(n: &[String]) -> String {
 
 /// `src` with only the picked monitors, into `out`: one is copied as it is, several are made into one picture (of the `part` that stays,
 /// the rest needs no work). Every sound stays. `tick` gets 0..1.
+#[cfg(test)]
 pub fn save(ff: &Path, src: &Path, pick: &Pick, part: (f64, f64), dur: f64, out: &Path, tick: &dyn Fn(f64)) -> Result<(), String> {
+    save_as(ff, src, pick, part, dur, out, pick.copies(part.0, part.1), tick)
+}
+/// `copy`: the one monitor as it is (what is cut off later may be a part without its picture)
+#[allow(clippy::too_many_arguments)]
+pub fn save_as(ff: &Path, src: &Path, pick: &Pick, part: (f64, f64), dur: f64, out: &Path, copy: bool, tick: &dyn Fn(f64)) -> Result<(), String> {
     let (a, b) = part;
     let tick = |t: f64| tick((t / (b - a).max(0.1)).min(1.0));
     if let Some(d) = out.parent() {
@@ -180,15 +253,15 @@ pub fn save(ff: &Path, src: &Path, pick: &Pick, part: (f64, f64), dur: f64, out:
     if mp4 {
         end.extend(["-movflags", "+faststart"]);
     }
-    let made = if let Some(i) = pick.one() {
+    let made = if let Some(i) = pick.one().filter(|_| copy) {
         let pic = format!("0:v:{i}");
         let mut tail = vec!["-map", pic.as_str(), "-c:v", "copy", "-disposition:v:0", "default"];
         tail.extend(end);
         crate::pl_actions::run_ff_prog(ff, &pre, src, &tail, out, &tick)
     } else {
-        let g = pick.ff_graph();
+        let g = pick.ff_graph(a, b);
         let mut last = Err("no video encoder".to_string());
-        let pics = pics_of(&echo_core::recorder::mp4box::track_bytes(src), &pick.on);
+        let pics = pics_whole(&echo_core::recorder::mp4box::track_bytes(src), &pick.mons, &pick.on, dur);
         let bytes = if pics > 0 { pics } else { std::fs::metadata(src).map_or(0, |m| m.len()) };
         for enc in crate::pl_actions::venc_at(bytes, dur) {
             let mut tail: Vec<&str> = vec!["-filter_complex", &g, "-map", "[vo]"];
@@ -209,6 +282,14 @@ pub fn save(ff: &Path, src: &Path, pick: &Pick, part: (f64, f64), dur: f64, out:
 /// what the picked pictures take together
 fn pics_of(b: &TrackBytes, on: &[usize]) -> u64 {
     on.iter().filter_map(|i| b.video.get(*i)).sum()
+}
+
+/// the same if each had a picture all through the clip: how good a picture made anew has to be
+fn pics_whole(b: &TrackBytes, mons: &[Mon], on: &[usize], dur: f64) -> u64 {
+    on.iter().filter_map(|i| {
+        let (n, m) = (*b.video.get(*i)? as f64, mons.get(*i)?);
+        Some((n * (dur / (m.to.min(dur) - m.from).max(0.5)).max(1.0)) as u64)
+    }).sum()
 }
 
 /// What a copy of the picked monitors takes, and whether that's only the most it can be: one is copied as it is,
@@ -259,6 +340,15 @@ impl Told {
 thread_local! {
     static OPEN: RefCell<Open> = RefCell::new(Open::default());
     static TOLD: RefCell<Told> = RefCell::new(Told::nothing());
+    /// A picked monitor wasn't recorded all through the clip (30 Dec 2026: every click on the strip jumped to where it starts). mpv then only
+    /// gets the ones that have a picture where it is, and this looks after each jump, the loop and the moment one of them starts or ends.
+    static GAPS: Cell<bool> = const { Cell::new(false) };
+    /// the time the picture was picked for, the decoder mpv was told, and: tell() is at work, its own jumps aren't looked at
+    static AT: Cell<f64> = const { Cell::new(0.0) };
+    static HW: RefCell<String> = const { RefCell::new(String::new()) };
+    static BUSY: Cell<bool> = const { Cell::new(false) };
+    /// whose pictures the seek strip shows
+    static STRIP: Cell<usize> = const { Cell::new(0) };
     /// a loop goes round without a word from here, so the volumes are written down for it when the slider has stopped
     static KEEP: slint::Timer = slint::Timer::default();
     static PLAYER: RefCell<Option<Rc<RefCell<Player>>>> = const { RefCell::new(None) };
@@ -275,11 +365,33 @@ pub fn wanted(clip: &Path) -> Option<Pick> {
 /// The picture and the sounds for `clip` to mpv, both only when they aren't what it plays already. `at_once`: it plays the clip now;
 /// else a file is loaded next
 pub fn tell(m: &crate::mpv::Mpv, hwdec: &str, clip: &Path, sound: &Sound, at_once: bool) {
-    let (pic, vid) = OPEN.with(|o| {
+    let at = if at_once { m.get("time-pos") } else { None };
+    if let Some(t) = at.as_deref().and_then(|t| t.parse().ok()) {
+        AT.with(|x| x.set(t));
+    }
+    tell_at(m, hwdec, clip, sound, at);
+}
+
+/// `at`: where mpv plays now, to go on from there (None = something else sends it somewhere next)
+fn tell_at(m: &crate::mpv::Mpv, hwdec: &str, clip: &Path, sound: &Sound, at: Option<String>) {
+    let ((pic, vid), gaps) = OPEN.with(|o| {
         let o = o.borrow();
-        if o.clip != clip || o.mons.len() < 2 { return (String::new(), 1) }
-        (graph(&o.mons, &o.on, |i| format!("[vid{}]", i + 1)), o.on.first().map_or(1, |i| i + 1))
+        if o.clip != clip || o.mons.len() < 2 { return ((String::new(), 1), false) }
+        // (without a sound mpv has nothing to play where there's no picture)
+        let gaps = o.bytes.sound > 0 && o.on.iter().any(|i| !o.mons[*i].covers(0.0, o.dur));
+        let all = || (graph(&o.mons, &o.on, |i| format!("[vid{}]", i + 1)), o.on.first().map_or(1, |i| i + 1));
+        (if gaps { shown(&o.mons, &o.on, AT.with(|t| t.get())) } else { all() }, gaps)
     });
+    GAPS.with(|g| g.set(gaps));
+    HW.with(|h| if *h.borrow() != hwdec { *h.borrow_mut() = hwdec.to_string() });
+    m.hold_loop(gaps);
+    BUSY.with(|b| b.set(true));
+    tell_new(m, hwdec, pic, vid, sound, at);
+    BUSY.with(|b| b.set(false));
+    gap_note(m);
+}
+
+fn tell_new(m: &crate::mpv::Mpv, hwdec: &str, pic: String, vid: usize, sound: &Sound, at: Option<String>) {
     let new = Told { graph: [sound.graph.as_str(), &pic].iter().filter(|g| !g.is_empty()).copied().collect::<Vec<_>>().join(";"), vid, sound: sound.clone() };
     TOLD.with(|t| {
         let mut t = t.borrow_mut();
@@ -300,7 +412,6 @@ pub fn tell(m: &crate::mpv::Mpv, hwdec: &str, clip: &Path, sound: &Sound, at_onc
             return;
         }
         m.af_now(); // what follows makes the filter anew
-        let at = if at_once { m.get("time-pos") } else { None };
         let several = |g: &str| g.contains("[vo]");
         let turned = several(&t.graph) != several(&new.graph) && !crate::mpv::hwdec_copies(hwdec);
         // filters can't take pictures that stay on the graphics card
@@ -318,7 +429,9 @@ pub fn tell(m: &crate::mpv::Mpv, hwdec: &str, clip: &Path, sound: &Sound, at_onc
             m.set("lavfi-complex", &new.graph);
         }
         // a graph takes the picture and the sound over and doesn't give them back when it goes
-        if several(&t.graph) && !several(&new.graph) {
+        if new.vid == 0 {
+            m.set("vid", "no");
+        } else if several(&t.graph) && !several(&new.graph) {
             m.take_back("vid", new.vid);
         } else if !several(&new.graph) {
             m.set("vid", &new.vid.to_string());
@@ -343,6 +456,141 @@ pub fn tell(m: &crate::mpv::Mpv, hwdec: &str, clip: &Path, sound: &Sound, at_onc
     });
 }
 
+/// mpv is sent to `args` ("seek"): the picture for there first
+pub fn before_seek(m: &crate::mpv::Mpv, args: &[&str]) {
+    if !GAPS.with(|g| g.get()) || BUSY.with(|b| b.get()) {
+        return;
+    }
+    let (Some(to), how) = (args.get(1).and_then(|t| t.parse::<f64>().ok()), args.get(2).copied().unwrap_or("relative")) else { return };
+    let t = if how.contains("percent") {
+        return;
+    } else if how.starts_with("absolute") {
+        to
+    } else {
+        m.val_f64("time-pos").unwrap_or(AT.with(|t| t.get())) + to
+    };
+    region(m, t.max(0.0), None);
+}
+
+/// the picture for `t`, if it's another one than before
+fn region(m: &crate::mpv::Mpv, t: f64, at: Option<String>) {
+    let was = AT.with(|x| x.replace(t));
+    let (clip, same) = OPEN.with(|o| {
+        let o = o.borrow();
+        (o.clip.clone(), o.on.iter().filter_map(|i| o.mons.get(*i)).all(|x| x.has(t) == x.has(was)))
+    });
+    if same {
+        return;
+    }
+    let sound = TOLD.with(|x| x.borrow().sound.clone());
+    let hw = HW.with(|h| h.borrow().clone());
+    tell_at(m, &hw, &clip, &sound, at);
+}
+
+/// test hooks (lib_cards::snap_hook): what plays, and a picture of it
+fn test_state() -> Option<String> {
+    let p = PLAYER.with(|p| p.borrow().clone())?;
+    let p = p.try_borrow().ok()?;
+    let m = p.mpv.as_ref()?;
+    let v = |k: &str| m.val(k).unwrap_or_default();
+    Some(format!("at {} pause {} speed {} vid {} mute {} graph {}", v("time-pos"), v("pause"), v("speed"), v("vid"), v("mute"), v("lavfi-complex").len()))
+}
+pub fn test_shot(f: &Path) {
+    if let Some(m) = PLAYER.with(|p| p.borrow().clone()).as_ref().and_then(|p| p.try_borrow().ok()).as_ref().and_then(|p| p.mpv.as_ref()) {
+        m.command(&["screenshot-to-file", &f.to_string_lossy(), "window"]);
+    }
+}
+
+/// Every 30 ms while a picked monitor has a gap: it starts or ends where the clip plays now, and the trim's loop goes round (mpv's own one
+/// would jump to where the picture starts)
+fn look(a: &AppWindow) {
+    if !GAPS.with(|g| g.get()) || !a.get_player_open() || a.global::<crate::Ed>().get_open() || crate::pl_seek::any_busy() {
+        return;
+    }
+    let Some(p) = PLAYER.with(|p| p.borrow().clone()) else { return };
+    let Ok(p) = p.try_borrow() else { return };
+    let Some(m) = p.mpv.as_ref().filter(|m| m.seek_shown() && !m.opening()) else { return };
+    let Some(pos) = m.val_f64("time-pos") else { return };
+    let ended = m.val("eof-reached").as_deref() == Some("yes");
+    if let (Some(from), Some(to)) = m.loop_ab() {
+        let playing = m.val("pause").as_deref() != Some("yes");
+        if ended || (playing && pos >= to - 0.02) {
+            m.seek_sent(false);
+            m.command(&["seek", &format!("{from:.3}"), "absolute+exact"]);
+            if ended {
+                m.set("pause", "no");
+            }
+            return;
+        }
+    }
+    if !ended {
+        region(m, pos, Some(format!("{pos:.3}")));
+    }
+}
+
+/// "Monitor 2 wasn't being recorded yet" over the black where the picked monitors have no picture. mpv writes it itself where nothing else
+/// can draw over the video (Windows)
+fn gap_note(m: &crate::mpv::Mpv) {
+    let Some(a) = crate::UI.with(|u| u.borrow().as_ref().and_then(|w| w.upgrade())) else { return };
+    let g = a.global::<Mons>();
+    let on = GAPS.with(|g| g.get()) && TOLD.with(|t| t.borrow().vid == 0);
+    let (title, sub) = if on { OPEN.with(|o| { let o = o.borrow(); note(&o.mons, &o.on, AT.with(|t| t.get())) }) } else { Default::default() };
+    if g.get_gap_title() == title.as_str() {
+        return;
+    }
+    if m.own_window() {
+        if on {
+            // the black first: mpv leaves the last picture of the monitor before in its window
+            let ev = format!("{{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H000000&\\p1}}m -4000 -4000 l 6000 -4000 6000 5000 -4000 5000{{\\p0}}\n{{\\an5\\pos(640,342)\\bord0\\shad0\\b1\\fs34\\1c&HFFFFFF&}}{title}\n{{\\an5\\pos(640,384)\\bord0\\shad0\\fs24\\1c&HAAA1A1&}}{sub}");
+            crate::edui::ov(m, &["osd-overlay", "61", "ass-events", &ev, "1280", "720", "0", "no", "no"]);
+        } else {
+            crate::edui::ov(m, &["osd-overlay", "61", "none", ""]);
+        }
+    }
+    g.set_gap_title(title.into());
+    g.set_gap_sub(sub.into());
+}
+
+fn note(mons: &[Mon], on: &[usize], t: f64) -> (String, String) {
+    let picked: Vec<&Mon> = on.iter().filter_map(|i| mons.get(*i)).collect();
+    let who = list(&picked.iter().map(|m| m.name.clone()).collect::<Vec<_>>());
+    let were = if picked.len() == 1 { "wasn't" } else { "weren't" };
+    match picked.iter().map(|m| m.from).filter(|f| *f > t).fold(f64::INFINITY, f64::min) {
+        next if next.is_finite() => (format!("{who} {were} being recorded yet"), format!("The picture starts at {}", crate::library::fmt_dur(next))),
+        _ => (format!("{who} {were} being recorded any more"), format!("The picture ends at {}", crate::library::fmt_dur(picked.iter().map(|m| m.to).filter(|t| t.is_finite()).fold(0.0, f64::max)))),
+    }
+}
+
+/// whose pictures the strip under the video shows: 0 = the clip's own
+pub fn strip_of() -> usize {
+    STRIP.with(|s| s.get())
+}
+
+/// The strip and the small picture at the mouse show the monitor that plays (30 Dec 2026: always the main one)
+fn strip(a: &AppWindow) {
+    let (turn, clip, i, from, to, dur) = OPEN.with(|o| {
+        let o = o.borrow();
+        let i = if o.on.contains(&0) { 0 } else { o.on.first().copied().unwrap_or(0) };
+        let (from, to) = o.mons.get(i).map_or((0.0, f64::INFINITY), |m| (m.from, m.to));
+        (o.turn, o.clip.clone(), i, from, to, o.dur)
+    });
+    if STRIP.with(|s| s.replace(i)) == i {
+        return;
+    }
+    if i == 0 {
+        return crate::main_strip(a);
+    }
+    let w = a.as_weak();
+    std::thread::spawn(move || {
+        let Some(d) = crate::sheets::of_monitor(&clip, i, from, to, dur) else { return };
+        let _ = w.upgrade_in_event_loop(move |a| {
+            if opening() == turn && strip_of() == i {
+                crate::monitor_strip(&a, d);
+            }
+        });
+    });
+}
+
 /// something else had mpv (the editor clears both)
 pub fn forgotten() {
     TOLD.with(|t| *t.borrow_mut() = Told::nothing());
@@ -351,6 +599,9 @@ pub fn forgotten() {
 pub fn opening() -> u64 { OPEN.with(|o| o.borrow().turn) }
 
 fn invalidate() -> u64 {
+    GAPS.with(|g| g.set(false));
+    AT.with(|t| t.set(0.0));
+    STRIP.with(|s| s.set(0));
     OPEN.with(|o| {
         let mut o = o.borrow_mut();
         *o = Open { turn: o.turn + 1, ..Default::default() };
@@ -361,6 +612,7 @@ fn invalidate() -> u64 {
 pub fn player_closed(a: &AppWindow) {
     invalidate();
     KEEP.with(|k| k.stop());
+    with_mpv(gap_note);
     show(a);
 }
 
@@ -410,6 +662,8 @@ pub fn alone(a: &AppWindow) {
             o.on = vec![0];
         }
     });
+    GAPS.with(|g| g.set(false));
+    strip(a);
     show(a);
 }
 
@@ -440,11 +694,8 @@ pub fn play() {
     }
 }
 
-/// click on a monitor: only that one. `add` (its tick): with the others, or without it; one always stays
-pub fn after_click(on: &[usize], i: usize, add: bool) -> Vec<usize> {
-    if !add {
-        return vec![i];
-    }
+/// A click on a monitor puts it in or takes it out; one always stays (30 Dec 2026: the whole box does what its tick did)
+pub fn after_click(on: &[usize], i: usize) -> Vec<usize> {
     let mut on: Vec<usize> = if on.contains(&i) { on.iter().copied().filter(|x| *x != i).collect() } else { [on, &[i]].concat() };
     if on.is_empty() {
         on.push(i);
@@ -493,17 +744,26 @@ pub fn wire(app: &AppWindow, player: Rc<RefCell<Player>>) {
         a.global::<Play>().invoke_trim_save();
     });
     let w = app.as_weak();
-    g.on_pick(move |i, add| {
+    g.on_pick(move |i| {
         let Some(a) = w.upgrade() else { return };
         OPEN.with(|o| {
             let mut o = o.borrow_mut();
             // -1 = all of them
-            o.on = if i < 0 { (0..o.mons.len()).collect() } else if (i as usize) < o.mons.len() { after_click(&o.on, i as usize, add) } else { return };
+            o.on = if i < 0 { (0..o.mons.len()).collect() } else if (i as usize) < o.mons.len() { after_click(&o.on, i as usize) } else { return };
             o.touched = true;
         });
         play();
+        strip(&a);
         show(&a);
     });
+    let (w, t) = (app.as_weak(), slint::Timer::default());
+    t.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(30), move || if let Some(a) = w.upgrade() { look(&a) });
+    crate::idle::keep(t); // pauses while Echo is hidden in the tray
+    if std::env::var_os("ECHO_DEBUG_MONS").is_some() {
+        let t = Box::leak(Box::new(slint::Timer::default()));
+        let t0 = std::time::Instant::now();
+        t.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(100), move || if let Some(s) = test_state() { eprintln!("mpv {:.1} {s}", t0.elapsed().as_secs_f64()) });
+    }
 }
 
 #[cfg(test)]
@@ -511,7 +771,7 @@ mod tests {
     use super::*;
 
     fn his() -> Vec<Mon> {
-        let t = |n: &str, w, h| VideoTrack { name: n.into(), w, h };
+        let t = |n: &str, w, h| VideoTrack { name: n.into(), w, h, from: 0.0, to: f64::INFINITY };
         read(&[t("Monitor 2|MAG 271QP X28|0,0,2560,1440", 1920, 1080), t("Monitor 1|Q27G41ZDF|0,-1440,2560,1440", 1920, 1080), t("Monitor 3|XZ270 X|-1080,-868,1080,1920", 1080, 1920)])
     }
 
@@ -600,6 +860,28 @@ mod tests {
     }
 
     #[test]
+    fn mons_a_monitor_switched_on_late_is_black_until_then() {
+        let t = checked_tracks(br#"{"format":{"start_time":"0.0","duration":"62.2"},"streams":[
+            {"width":1920,"height":1080,"start_time":"0.0","duration":"62.2","tags":{"handler_name":"Monitor 3|MAG|0,0,2560,1440"}},
+            {"width":1280,"height":720,"start_time":"49.925","duration":"12.28","tags":{"handler_name":"Monitor 2|Q27|0,-1440,2560,1440"}}]}"#).unwrap();
+        let m = read(&t);
+        assert_eq!((m[0].from, m[0].to, m[1].from, m[1].to), (0.0, f64::INFINITY, 49.925, f64::INFINITY));
+        // alone: only the sound before it starts, then its own picture; the main one never changes
+        assert_eq!(shown(&m, &[1], 10.0), (String::new(), 0));
+        assert_eq!(shown(&m, &[1], 49.925), (String::new(), 2));
+        assert_eq!(shown(&m, &[0], 10.0), (String::new(), 1));
+        // both: the late one isn't in the graph before it starts, its place is there
+        assert_eq!(shown(&m, &[0, 1], 10.0).0, "[vid1]scale=1920:1080,setsar=1,pad=1920:2160:0:1080:black[vo]");
+        assert!(shown(&m, &[0, 1], 55.0).0.contains("xstack"));
+        assert_eq!(note(&m, &[1], 10.0), ("Monitor 2 wasn't being recorded yet".into(), "The picture starts at 0:50".into()));
+        // saved as it is shown; a part it covers is copied
+        let one = Pick { mons: m.clone(), on: vec![1] };
+        assert!(!one.copies(0.0, 62.2) && one.copies(50.0, 62.2) && Pick { mons: m, on: vec![0] }.copies(0.0, 62.2));
+        assert_eq!(one.ff_graph(40.0, 62.2), "[0:v:1]setpts=PTS-STARTPTS,tpad=start_duration=9.925:stop_duration=0.000:color=black,null[vo]");
+        assert_eq!(one.ff_graph(50.0, 62.2), "[0:v:1]null[vo]");
+    }
+
+    #[test]
     fn mons_the_copy_size_follows_the_pick() {
         let b = TrackBytes { video: vec![30_000_000, 20_000_000, 10_000_000], sound: 1_000_000 };
         assert_eq!(copy_size(&b, &[0], 20.0), Some((31_000_000, false)));
@@ -615,7 +897,7 @@ mod tests {
     fn mons_the_names_give_the_map() {
         let m = his();
         assert_eq!((m[2].name.as_str(), m[2].model.as_str(), m[2].at), ("Monitor 3", "XZ270 X", (-1080, -868, 1080, 1920)));
-        let v = |n: &str| VideoTrack { name: n.into(), w: 1920, h: 1080 };
+        let v = |n: &str| VideoTrack { name: n.into(), w: 1920, h: 1080, from: 0.0, to: f64::INFINITY };
         assert!(read(&[v("Monitor 1|X|0,0,1920,1080")]).is_empty(), "one picture: no map");
         let other = read(&[v("VideoHandler"), v("VideoHandler")]);
         assert_eq!((other[1].name.as_str(), other[1].at), ("Monitor 2", (1920, 0, 1920, 1080)), "a clip from elsewhere: next to each other");
@@ -642,11 +924,10 @@ mod tests {
     }
 
     #[test]
-    fn mons_click_and_tick() {
-        assert_eq!(after_click(&[0], 2, false), [2]);
-        assert_eq!(after_click(&[2], 0, true), [0, 2]);
-        assert_eq!(after_click(&[0, 2], 2, true), [0]);
-        assert_eq!(after_click(&[0], 0, true), [0], "one always stays");
+    fn mons_a_click_puts_it_in_or_takes_it_out() {
+        assert_eq!(after_click(&[2], 0), [0, 2]);
+        assert_eq!(after_click(&[0, 2], 2), [0]);
+        assert_eq!(after_click(&[0], 0), [0], "one always stays");
         let p = |on: &[usize]| Pick { mons: his(), on: on.to_vec() }.say();
         assert_eq!(p(&[1]), "Only Monitor 1 stays in the clip. Monitor 2 and Monitor 3 are deleted for good.");
         assert_eq!(p(&[0, 1]), "Monitor 2 and Monitor 1 stay in the clip, together in one picture. Monitor 3 is deleted for good.");

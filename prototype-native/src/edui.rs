@@ -39,8 +39,6 @@ thread_local! {
     static NUDGE_AT: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
     /// "Part highlighted - X cuts it ..." once per session (Echo's rngHinted)
     static RNG_HINTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// an action to run once the editor is open (Home "Add captions"), with when it was asked
-    static PENDING: RefCell<Option<(String, Instant)>> = const { RefCell::new(None) };
     /// the clips folder (projects + card pictures go to its .thumbs, like Echo's save_project)
     static ROOT: RefCell<PathBuf> = RefCell::new(PathBuf::new());
     /// build_tiles: the newest request (an older one finishing later is dropped)
@@ -91,7 +89,7 @@ pub(crate) fn elog(line: String) {
 
 /// where projects are saved: next to the clip cache, <clips>/.thumbs/<name>.project.json (Echo's save_project), so
 /// either app finds them and they live as long as the clips
-fn proj_dir() -> PathBuf {
+pub(crate) fn proj_dir() -> PathBuf {
     ROOT.with(|r| r.borrow().join(".thumbs"))
 }
 
@@ -127,27 +125,6 @@ fn parse_time(v: &str) -> Option<f64> {
 /// Echo's fmtMb: 20 -> "20 MB", 1000 -> "1 GB"
 fn fmt_mb(mb: f64) -> String {
     if mb >= 1000.0 { format!("{} GB", mb / 1000.0) } else { format!("{mb} MB") }
-}
-
-/// run an editor action once the editor is open (Home "Add captions": the editor may first ask "Edit the
-/// project?", and opens a moment later). Echo waited 700 ms; here it waits for the editor itself.
-pub fn act_when_open(a: &AppWindow, cmd: &str) {
-    if ED.with(|e| e.borrow().is_some()) {
-        run_soon(a, cmd.to_string());
-    } else {
-        PENDING.with(|p| *p.borrow_mut() = Some((cmd.to_string(), Instant::now())));
-    }
-}
-
-fn run_soon(a: &AppWindow, cmd: String) {
-    let w = a.as_weak();
-    slint::Timer::single_shot(Duration::from_millis(250), move || {
-        if let Some(a) = w.upgrade() {
-            if a.global::<Ed>().get_open() {
-                a.global::<Ed>().invoke_act(cmd.into());
-            }
-        }
-    });
 }
 
 /// h 0..360, s / v 0..1 -> "rrggbb"
@@ -578,6 +555,25 @@ pub fn open(a: &AppWindow, p: &Rc<RefCell<Player>>, idx: usize, play: &Rc<dyn Fn
     let Some(lib) = LIB.with(|l| l.borrow().clone()) else { return };
     let c = lib.clip(idx);
     let straight = crate::ed_session::STRAIGHT.with(|s| s.take());
+    // an edit of this clip that was left open
+    if let Some(pj) = (straight != Some(false)).then(|| crate::drafts::of(&c.path)).flatten() {
+        if straight == Some(true) {
+            return open_with(a, p, idx, play, Some(pj));
+        }
+        let (p2, play2, clip) = (p.clone(), play.clone(), c.path.clone());
+        crate::ask(a, "Keep editing?", &format!("You already started an edit of \"{}\". Go on where you left it, or start over with the whole clip.", c.shown),
+            &[("Cancel", "", ""), ("Start over", "new", ""), ("Keep editing", "go", "primary")], None, "go", move |a, v, _| match v.as_str() {
+                "go" => open_with(a, &p2, idx, &play2, Some(pj)),
+                "new" => {
+                    crate::drafts::gone(&clip);
+                    open(a, &p2, idx, &play2, ask_project);
+                }
+                _ => {
+                    crate::ed_library::forget();
+                }
+            });
+        return;
+    }
     // an exported video made in the editor: offer to continue its project (Esc = cancel)
     if ask_project && straight != Some(false) {
         if let Some(pj) = find_project(&c.path) {
@@ -594,9 +590,8 @@ pub fn open(a: &AppWindow, p: &Rc<RefCell<Player>>, idx: usize, play: &Rc<dyn Fn
                         match v.as_str() {
                             "proj" => open_with(a, &p2, oi, &play2, Some(pj)),
                             "video" => open_with(a, &p2, idx, &play2, None),
-                            // cancelled: a waiting Home "Add captions" goes too, and the clips that were to come after this one
+                            // cancelled: so are the clips that were to come after this one
                             _ => {
-                                PENDING.with(|p| *p.borrow_mut() = None);
                                 crate::ed_library::forget();
                             }
                         }
@@ -688,7 +683,6 @@ fn open_with(a: &AppWindow, p: &Rc<RefCell<Player>>, idx: usize, play: &Rc<dyn F
             }
             None => {
                 toast(a, "That clip isn't in the current view - open it from the library");
-                PENDING.with(|p| *p.borrow_mut() = None);
                 return;
             }
         }
@@ -817,7 +811,7 @@ fn open_rest(a: &AppWindow, p: &Rc<RefCell<Player>>, idx: usize, pj: Option<serd
     if let Some(pj) = pj.as_ref() {
         e.load_project(pj);
         e.srcs.extend(srcs); // probed on the worker
-        toast(a, "Project opened - export again when you're done");
+        toast(a, if pj["draft"] == true { "Here is your edit, the way you left it" } else { "Project opened - export again when you're done" });
     }
     e.tl_w = view_w(a);
     e.pps = ((e.tl_w - 60.0) / e.total().max(1.0)).clamp(5.0, 400.0);
@@ -858,9 +852,11 @@ fn open_rest(a: &AppWindow, p: &Rc<RefCell<Player>>, idx: usize, pj: Option<serd
     });
     CAP_BASE.with(|c| *c.borrow_mut() = None);
     push(a, &e);
+    crate::drafts::opened(&e.clip, e.project_json(), pj.as_ref().is_some_and(|pj| pj["draft"] == true));
     ED.with(|x| *x.borrow_mut() = Some(e));
     crate::ed_session::opened();
     g.set_open(true);
+    let _ = slint::invoke_from_event_loop(crate::lib_set::refresh_page); // the Captions panel's language and model
     a.global::<Play>().set_paused(true);
     let w = a.as_weak();
     slint::Timer::single_shot(Duration::from_millis(0), move || {
@@ -872,12 +868,6 @@ fn open_rest(a: &AppWindow, p: &Rc<RefCell<Player>>, idx: usize, pj: Option<serd
     // the player's trim + cuts that waited for the editor to open (carry_in)
     if let Some((clip, cv)) = CARRY.with(|x| x.borrow_mut().take()) {
         carry_in(a, p, &clip, cv);
-    }
-    // Home "Add captions" asked before the editor was open (it may have asked "Edit the project?" first)
-    if let Some((cmd, at)) = PENDING.with(|p| p.borrow_mut().take()) {
-        if at.elapsed() < Duration::from_secs(120) {
-            run_soon(a, cmd);
-        }
     }
     build_tiles(a); // the filmstrip pictures (when the sheet comes later: editor.slint asks again)
     crate::lib_cards::after_editor_open(a); // the rest of an "Edit together"
@@ -892,6 +882,14 @@ pub fn unsaved() -> (bool, bool) {
     }).unwrap_or((false, false))
 }
 
+/// the clip in the editor and its project as it is now
+pub fn project_now() -> Option<(PathBuf, String)> {
+    with_ed(|e| {
+        crate::ed_burst::end(e); // typed words count too
+        (e.clip.clone(), e.project_json())
+    })
+}
+
 /// which edits those are: the clip and how many steps. None = there are none
 pub fn edits() -> Option<(PathBuf, usize)> {
     if !unsaved().0 {
@@ -901,12 +899,17 @@ pub fn edits() -> Option<(PathBuf, usize)> {
 }
 
 pub fn close(a: &AppWindow, p: &Rc<RefCell<Player>>, force: bool) {
-    let dirty = unsaved() == (true, false);
-    if dirty && !force {
+    if force {
+        // exported, or the answer was to leave without it
+        if let Some((clip, _)) = project_now() {
+            crate::drafts::gone(&clip);
+        }
+    } else if !crate::drafts::leave(a) && unsaved() == (true, false) {
         let p2 = p.clone();
-        confirm_box(a, "Leave editor?", "Your edits haven't been exported and will be lost.", "Leave", move |a| close(a, &p2, true));
+        confirm_box(a, "Leave editor?", "Your edit couldn't be saved and will be lost.", "Leave", move |a| close(a, &p2, true));
         return;
     }
+    crate::drafts::closed();
     let (had_vf, hw_copied) = with_ed(|e| (!e.last_vf.is_empty(), e.hw_copied)).unwrap_or((false, false));
     let had_af = with_ed(|e| !e.last_af.is_empty()).unwrap_or(false);
     let other_loaded = with_ed(|e| e.loaded.is_some().then(|| e.clip.clone())).flatten();

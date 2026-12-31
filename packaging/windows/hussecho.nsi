@@ -1,5 +1,7 @@
 ; HussEcho's installer: for the current user, no admin. Its own folder and its own entry in Windows' list of apps, so it never
 ; touches an installed original Echo. Build: packaging/windows/build.sh. Silent: /S, without shortcuts: /NOSHORTCUTS, folder: /D=
+; An update that the app starts itself (setup.rs run_update): /UPDATE waits for the app to end and leaves shortcuts alone, /P shows only
+; the progress, /R starts the app again, also when it didn't work
 Unicode true
 ManifestDPIAware true
 RequestExecutionLevel user
@@ -34,32 +36,62 @@ VIAddVersionKey "LegalCopyright" "GPL-3.0-or-later"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 
+Var Quick
+Var Update
+Var Restart
+
 !define MUI_ICON "${ROOT}\prototype-native\echo.ico"
 !define MUI_UNICON "${ROOT}\prototype-native\echo.ico"
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\EchoClip.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Start HussEcho"
+!define MUI_PAGE_CUSTOMFUNCTION_PRE NotQuick
 !insertmacro MUI_PAGE_LICENSE "${ROOT}\packaging\windows\notice.txt"
+!define MUI_PAGE_CUSTOMFUNCTION_PRE NotQuick
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_PAGE_CUSTOMFUNCTION_PRE NotQuick
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
-; a program's file can't be opened for writing while it runs
+; a program's file can't be opened for writing while it runs: $1 = 1 when one of ours is
+!macro Held FILE
+  ${If} $1 = 0
+  ${AndIf} ${FileExists} "$INSTDIR\${FILE}"
+    ClearErrors
+    FileOpen $0 "$INSTDIR\${FILE}" a
+    ${If} ${Errors}
+      StrCpy $1 1
+    ${Else}
+      FileClose $0
+    ${EndIf}
+  ${EndIf}
+!macroend
 !macro WaitClosed UN
 Function ${UN}WaitClosed
+  StrCpy $2 0
   again:
-  IfFileExists "$INSTDIR\EchoClip.exe" 0 free
-  ClearErrors
-  FileOpen $0 "$INSTDIR\EchoClip.exe" a
-  IfErrors 0 close
+  StrCpy $1 0
+  !insertmacro Held "EchoClip.exe"
+  !insertmacro Held "libmpv-2.dll"
+  !insertmacro Held "tools\ffmpeg.exe"
+  !insertmacro Held "tools\ffprobe.exe"
+  !insertmacro Held "tools\rclone.exe"
+  ${If} $1 = 0
+    Goto free
+  ${EndIf}
+  ; an update: the app is on its way out (a clip may still be saved)
+  ${If} $Update = 1
+  ${AndIf} $2 < 120
+    IntOp $2 $2 + 1
+    Sleep 500
+    Goto again
+  ${EndIf}
   MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "HussEcho is running. Right-click its icon next to the clock, choose Quit, then click Retry." /SD IDCANCEL IDRETRY again
   SetErrorLevel 2
   Abort
-  close:
-  FileClose $0
   free:
   ClearErrors
 FunctionEnd
@@ -67,7 +99,44 @@ FunctionEnd
 !insertmacro WaitClosed ""
 !insertmacro WaitClosed "un."
 
+; with /P there is nothing to click
+Function NotQuick
+  ${If} $Quick = 1
+    Abort
+  ${EndIf}
+FunctionEnd
+
+Function StartAgain
+  ${If} $Restart = 1
+  ${AndIf} ${FileExists} "$INSTDIR\EchoClip.exe"
+    SetOutPath "$INSTDIR"
+    Exec '"$INSTDIR\EchoClip.exe"'
+  ${EndIf}
+FunctionEnd
+Function .onInstSuccess
+  Call StartAgain
+FunctionEnd
+Function .onInstFailed
+  Call StartAgain
+FunctionEnd
+
+!macro Switch NAME VAR
+  StrCpy ${VAR} 0
+  ClearErrors
+  ${GetOptions} $0 "${NAME}" $1
+  ${IfNot} ${Errors}
+    StrCpy ${VAR} 1
+  ${EndIf}
+!macroend
+
 Function .onInit
+  ${GetParameters} $0
+  !insertmacro Switch "/P" $Quick
+  !insertmacro Switch "/UPDATE" $Update
+  !insertmacro Switch "/R" $Restart
+  ${If} $Quick = 1
+    SetAutoClose true
+  ${EndIf}
   ${IfNot} ${RunningX64}
   ${OrIfNot} ${AtLeastWin10}
     MessageBox MB_OK|MB_ICONSTOP "HussEcho needs 64-bit Windows 10 or 11." /SD IDOK
@@ -93,6 +162,7 @@ Section "Install"
   ClearErrors
   ${GetOptions} $0 "/NOSHORTCUTS" $1
   ${If} ${Errors}
+  ${AndIf} $Update = 0
     CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\EchoClip.exe"
     CreateShortcut "$DESKTOP\${NAME}.lnk" "$INSTDIR\EchoClip.exe"
     WriteRegDWORD HKCU "Software\${NAME}" "Shortcuts" 1

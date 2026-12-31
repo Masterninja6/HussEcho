@@ -23,7 +23,7 @@ pub fn deleted(total: usize, kept: usize, note: &str) -> String {
 
 /// the question before a Cloud limit that deletes something is set; `back` = a deleted clip can come back for 14 days (cloud_bin.rs)
 pub fn limit(gb: u32, w: &echo_core::recorder::cloudlimit::Would, back: bool) -> String {
-    let size = crate::library::fmt_size;
+    let size = crate::library::fmt_size_cloud;
     if w.stays >= gb as u64 * 1_000_000_000 {
         return limit_full(gb, w.stays);
     }
@@ -56,7 +56,7 @@ pub fn limit(gb: u32, w: &echo_core::recorder::cloudlimit::Would, back: bool) ->
 }
 /// what stays is over the limit by itself: said when it's picked, and once later
 pub fn limit_full(gb: u32, stays: u64) -> String {
-    format!("Your favourites and clips with a link use {} in the cloud, more than the {gb} GB Cloud limit. Echo keeps them, so it deletes nothing.", crate::library::fmt_size(stays))
+    format!("Your favourites and clips with a link use {} in the cloud, more than the {gb} GB Cloud limit. Echo keeps them, so it deletes nothing.", crate::library::fmt_size_cloud(stays))
 }
 /// the note after it deleted some by itself
 pub fn limit_went(n: usize) -> String {

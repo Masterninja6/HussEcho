@@ -21,7 +21,7 @@ component Badge inherits Rectangle {
     width: 34px;
     height: 34px;
     border-radius: T.r-m;
-    background: root.n.has-icon ? #ffffff14 : root.n.ok ? @linear-gradient(135deg, root.grad-a 0%, root.grad-b 100%) : #fb5c7c;
+    background: root.n.has-icon ? #ffffff14 : root.n.ok ? root.grad-a : #fb5c7c;
     if root.n.has-icon: Image {
         width: 30px;
         height: 30px;
@@ -48,7 +48,7 @@ component Badge inherits Rectangle {
         border-radius: self.height / 2;
         border-width: 2px;
         border-color: #141418;
-        background: @linear-gradient(135deg, root.grad-a 0%, root.grad-b 100%);
+        background: root.grad-a;
         Path {
             width: 10px;
             height: 10px;

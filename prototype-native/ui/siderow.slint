@@ -1,6 +1,6 @@
 // The sidebar's clips list: its rows, the light on the open one, and the slim bar the sidebar's lists, the clips, the
 // screenshots and the Community pages scroll with.
-import { T, Icon } from "theme.slint";
+import { T, Icon, TipArea } from "theme.slint";
 import { Tr } from "i18n.slint";
 import { CDrag } from "library.slint";
 import { DropG } from "drop.slint";
@@ -27,92 +27,17 @@ export global FDrag {
     in-out property <string> zone;       // "into" / "before" / "after" / "top" / ""
 }
 
-// Which of the seven shapes the light takes: another one on each click, never the same twice in a row
-global Flames {
-    out property <[image]> pics: [
-        @image-url("flame/0.png"), @image-url("flame/1.png"), @image-url("flame/2.png"), @image-url("flame/3.png"),
-        @image-url("flame/4.png"), @image-url("flame/5.png"), @image-url("flame/6.png")
-    ];
-    in-out property <int> last;
-    public function next() -> int {
-        self.last = mod(self.last + 1 + mod(floor(animation-tick() / 1ms), 6), 7);
-        return self.last;
-    }
-}
-
-// The light on the open row: streaks that shoot out from the window's edge and settle, and draw back when another row is
-// opened. Each picture (ui/flame) has 16 steps of the streaks moving to the right, 7.35 px a step; the last one is the light at
-// rest, so nothing is drawn again once it stands still. Between two steps both pictures move along, so the streaks glide:
-// only fading from one to the next doubled their edges, and it looked like flicker.
-component RowLight inherits Rectangle {
-    in property <bool> on;
-    in property <bool> two;   // a game: the two colours of its icon
-    in property <color> a;
-    in property <color> b;
-    property <int> pick;
-    property <brush> ink: root.two ? @linear-gradient(90deg, root.a 30%, root.b 50%) : @linear-gradient(90deg, root.a 0%, root.b 100%);
-    // on the light theme the same strength looks washed out
-    property <float> most: T.rail.to-hsv().value > 0.5 ? 0.55 : root.two ? 0.33 : 0.34;
-    property <float> grow: root.on ? 1 : 0;
-    animate grow { delay: root.on ? 70ms : 0ms; duration: root.on ? 520ms : 240ms; easing: root.on ? cubic-bezier(0.16, 0.8, 0.24, 1) : cubic-bezier(0.4, 0, 0.8, 0.6); enabled: T.motion; }
-    property <float> step: root.on ? 15 : 0;
-    animate step { delay: root.on ? 0ms : 260ms; duration: root.on ? 1300ms : 1ms; easing: cubic-bezier(0.25, 1, 0.5, 1); enabled: T.motion; }
-    property <int> s0: min(15, floor(root.step));
-    property <float> part: root.step - root.s0;
-    property <length> wide: root.width * (0.27 + 0.73 * root.grow);
-    property <length> stride: 7.35px * root.wide / 262px;
-    init => { if (root.on) { root.pick = Flames.next(); } }
-    changed on => { if (root.on) { root.pick = Flames.next(); } }
-    if root.grow > 0.01: Image {
-        x: root.stride * root.part;
-        width: root.wide;
-        height: root.height;
-        source: Flames.pics[root.pick];
-        source-clip-y: root.s0 * 58;
-        source-clip-height: 58;
-        image-fit: fill;
-        colorize: root.ink;
-        opacity: root.most * root.grow * (1 - root.part);
-    }
-    // the few pixels the first picture leaves free at the edge: its own first ones, drawn wider
-    if root.grow > 0.01 && root.part > 0.02: Image {
-        x: 0;
-        width: root.stride * root.part;
-        height: root.height;
-        source: Flames.pics[root.pick];
-        source-clip-y: root.s0 * 58;
-        source-clip-width: 2;
-        source-clip-height: 58;
-        image-fit: fill;
-        colorize: root.a;
-        opacity: root.most * root.grow * (1 - root.part);
-    }
-    if root.grow > 0.01 && root.part > 0.02: Image {
-        x: root.stride * (root.part - 1);
-        width: root.wide;
-        height: root.height;
-        source: Flames.pics[root.pick];
-        source-clip-y: min(15, root.s0 + 1) * 58;
-        source-clip-height: 58;
-        image-fit: fill;
-        colorize: root.ink;
-        opacity: root.most * root.grow * root.part;
-    }
-}
-
-// The thin line at the window's edge next to the open row; it slides over when another row is opened
-export component RowEdge inherits Image {
+// The short bar at the window's edge next to the open row; it slides over when another row is opened
+export component RowEdge inherits Rectangle {
     in property <bool> shown;
     in property <bool> slide;   // only after a click: in a window that changes size it stays with its row
-    width: 46px;
-    source: @image-url("flame/edge.png");
-    image-fit: fill;
+    in property <color> colorize;
+    width: 3px;
     opacity: root.shown ? 1 : 0;
     animate opacity { duration: 240ms; enabled: T.motion; }
-    animate y { duration: root.slide ? 320ms : 0ms; easing: cubic-bezier(0.3, 0.8, 0.2, 1); enabled: T.motion; }
-    animate colorize { duration: 320ms; enabled: T.motion && !T.rgb-live; }
+    animate y { duration: root.slide ? 220ms : 0ms; easing: cubic-bezier(0.3, 0.8, 0.2, 1); enabled: T.motion; }
+    Rectangle { y: 18px; height: parent.height - 36px; border-top-right-radius: 3px; border-bottom-right-radius: 3px; background: root.colorize; }
 }
-
 // The bar of a list that has more than fits: a line with soft ends (in the sidebar on its own line), faint, and only there
 // while the mouse is on the list (`near`; the big pages always have it). `pos` = how far the list is scrolled.
 export component SideBar inherits Rectangle {
@@ -206,7 +131,7 @@ export component SideFade inherits Rectangle {
     in property <bool> top;
     in property <length> more;    // how much is hidden at this end
     height: 28px;
-    visible: root.more > 0px;
+    visible: root.more > 0px && !T.glass; // on glass there is no plain colour to fade into
     opacity: min(1, root.more / 28px);
     background: root.top ? @linear-gradient(180deg, T.rail 0%, T.rail.with-alpha(0) 100%) : @linear-gradient(180deg, T.rail.with-alpha(0) 0%, T.rail 100%);
 }
@@ -232,8 +157,11 @@ export component NavBtn inherits Rectangle {
     in property <bool> menu-ok;           // folder rows: right-click menu
     in property <bool> menu-real;         // a real folder (not only a name prefix)
     in property <bool> menu-empty;        // no clips inside: Delete is offered
+    in property <bool> menu-own-icon;     // an icon picked by hand: it can be taken away again
     in property <[string]> merge-to;      // "Merge into <folder>" items
     in property <bool> card-drop;         // a dragged CARD may be dropped here (folders + "All clips")
+    in property <bool> slim;              // the sidebar without its words: the picture alone, the word as a tip
+    in property <bool> page;              // Library, Editor, Home: no box round the open one, its icon has the theme colour
     in property <bool> kids;              // folders inside: the arrow in front
     in property <bool> open;
     callback fold;
@@ -283,26 +211,16 @@ export component NavBtn inherits Rectangle {
     height: 40px;
     border-radius: T.r-m;
     border-width: 1phx;
-    // a box only while something is dragged onto the row
-    background: zone == "into" || card-over ? T.accent.with-alpha(0.16) : transparent;
+    // the open row's box; a brighter one while something is dragged onto the row
+    background: zone == "into" || card-over ? T.accent.with-alpha(0.28) : root.on && !root.page ? (root.lit ? root.lit-a : T.accent).with-alpha(0.16) : root.hov ? T.text.with-alpha(0.05) : T.text.with-alpha(0);
     border-color: zone == "into" || card-over ? T.accent : transparent;
-    animate background, border-color { duration: 200ms; enabled: T.motion && !T.rgb-live; }
+    animate background, border-color { duration: 140ms; enabled: T.motion && !T.rgb-live; }
     // the icon and the word fade together, a little quicker than the light
     property <bool> hov: (ta.has-hover || arrow.has-hover) && !FDrag.on;
     property <color> word: root.on ? T.text : root.hov ? T.text.mix(T.muted, 0.65) : T.muted;
     animate word { duration: 240ms; easing: ease-out; enabled: T.motion && !T.rgb-live; }
-    property <color> ink: root.on ? T.text : root.hov ? T.text.mix(T.muted, 0.65) : T.muted.mix(T.dim, 0.6);
+    property <color> ink: root.on ? (root.page ? T.accent-text : T.text) : root.hov ? T.text.mix(T.muted, 0.65) : T.muted.mix(T.dim, 0.6);
     animate ink { duration: 240ms; easing: ease-out; enabled: T.motion && !T.rgb-live; }
-    RowLight {
-        x: -12px;
-        y: -9px;
-        width: 262px;
-        height: parent.height + 18px;
-        on: root.on;
-        two: root.lit;
-        a: root.lit ? root.lit-a : T.accent;
-        b: root.lit ? root.lit-b : T.accent.mix(#4f7bff, 0.6);
-    }
     ta := TouchArea {
         mouse-cursor: root.dragged ? MouseCursor.grabbing : MouseCursor.pointer;
         changed has-hover => {
@@ -342,10 +260,12 @@ export component NavBtn inherits Rectangle {
             }
         }
     }
+    TipArea { text: root.slim ? root.label : ""; hover: ta.has-hover && !root.dragged; side: true; }
     // Echo's folderCtx: right-click a folder - Echo's own dark menu (foldmenu.slint), opened by ta
     fm := FolderMenu {
         real: root.menu-real;
         empty: root.menu-empty;
+        own-icon: root.menu-own-icon;
         merge-to: root.merge-to;
         act(k) => { root.folder-act(k); }
     }
@@ -359,7 +279,7 @@ export component NavBtn inherits Rectangle {
         background: T.accent;
     }
     HorizontalLayout {
-        padding-left: 13px + (root.depth > 0 ? 15px + (root.depth - 1) * 16px : 0px);
+        padding-left: 13px + (root.depth > 0 && !root.slim ? 15px + (root.depth - 1) * 16px : 0px);
         padding-right: 13px;
         spacing: 14px;
         Rectangle {
@@ -383,11 +303,11 @@ export component NavBtn inherits Rectangle {
                 stroke: root.ink;
             }
         }
-        if FEdit.rename != root.folder || root.folder == "": Text {
+        if !root.slim && (FEdit.rename != root.folder || root.folder == ""): Text {
             text: root.label;
             vertical-alignment: center;
             font-size: T.fs-m;
-            font-weight: 500 + T.fw;
+            font-weight: (root.page && root.on ? 600 : 500) + T.fw;
             overflow: elide;
             horizontal-stretch: 1;
             color: root.word;
@@ -439,7 +359,7 @@ export component NavBtn inherits Rectangle {
                 }
             }
         }
-        if count != "": Text {
+        if count != "" && !root.slim: Text {
             text: root.count;
             vertical-alignment: center;
             font-size: T.fs-s;
@@ -451,7 +371,7 @@ export component NavBtn inherits Rectangle {
         x: -6px + (root.depth > 0 ? 15px + (root.depth - 1) * 16px : 0px);
         width: 18px;
         height: 100%;
-        visible: root.kids;
+        visible: root.kids && !root.slim;
         mouse-cursor: pointer;
         clicked => { root.fold(); }
         if root.kids: Icon {

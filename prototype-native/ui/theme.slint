@@ -22,13 +22,20 @@ export global T {
     out property <color> ok: #34d399;
     out property <color> bad: #fb5c7c;
     in-out property <color> hi: #694ed9; // progress, favourites, the editor's selected pieces
-    // the gradient's three colours (set by the theme); grad follows them
-    in-out property <color> g0: #8b6cff;
-    in-out property <color> g1: #6a4cf5;
-    in-out property <color> g2: #4f7bff;
-    out property <brush> grad: @linear-gradient(135deg, g0 0%, g1 55%, g2 100%);
-    out property <brush> bar: @linear-gradient(90deg, g0 0%, g2 100%);    // the line under the open page's or tab's name
-    // 11 Nov 2026: text / icons ON the accent or grad: near-black on light
+    // the buttons' own colour and the words on it (the theme's colour, or the one picked in Settings)
+    in-out property <color> btn: #3b82f6;
+    in-out property <color> on-btn: #ffffff;
+    in-out property <bool> light;           // dark words on a bright ground
+    // Glass: the bars and boxes let the picture behind them through. `back` = there is a picture behind the pages (src/look.rs)
+    in-out property <bool> glass;
+    in-out property <bool> back;
+    in-out property <image> back-img;
+    in-out property <image> back-blur;
+    in-out property <float> back-dim: 0.35; // how much of the ground's colour lies over the picture
+    out property <color> page: back ? transparent : bg;
+    out property <color> card: glass ? (light ? #ffffff8c : #ffffff12) : back ? panel.with-alpha(0.86) : panel.mix(bg, 0.7);
+    out property <color> pane: light ? #ffffff80 : #ffffff14;
+    out property <color> rim: light ? #ffffffc0 : #ffffff2b;    // 11 Nov 2026: text / icons ON the accent or grad: near-black on light
     // colours, white on dark ones - picked by contrast in Rust (settings.rs on_colour), follows the RGB theme too
     in-out property <color> on-accent: #ffffff;
     // the highlight as TEXT / icon on the panels: hi itself, or a lighter (darker on light themes) version when hi
@@ -46,15 +53,17 @@ export global T {
     out property <length> fs-h3: 20px;
     out property <length> fs-h2: 22px; // page titles
     out property <length> fs-h1: 26px;
-    out property <length> r-s: 6px; // key caps, badges, small icon buttons
-    out property <length> r-m: 10px; // buttons, fields, rows
-    out property <length> r-l: 14px; // cards, menus, windows
+    // one setting for all of them (Settings > Appearance > Corners, 0 to 20)
+    in-out property <float> corner: 10;
+    out property <length> r-s: corner * 0.6px; // key caps, badges, small icon buttons
+    out property <length> r-m: corner * 1px; // buttons, fields, rows
+    out property <length> r-l: corner * 1.4px; // cards, menus, windows
     // a pill inside an r-m box (segmented choices, presets): the same gap on every side, and a corner that follows the
     // box's - outer corner minus the gap (U10). 7 Dec 2026: the pill had the box's own 10 px corner, so it looked
     // pressed into the box's corners instead of sitting evenly inside it.
     out property <length> inset: 3px;
-    out property <length> r-in: r-m - inset;
-    out property <length> radius: 14px;
+    out property <length> r-in: max(0px, r-m - inset);
+    out property <length> radius: r-l;
     // Echo uses .15 s for buttons and .18 s for cards; the glow/shadow is NOT animated (it smeared into a trail)
     out property <duration> fade: 150ms;
     out property <duration> lift: 180ms;
@@ -125,6 +134,8 @@ export global Tip {
     in-out property <int> next-id: 1;
     in-out property <int> alive;     // the owner bumps this while hovered; if it stops (owner removed), the tip hides
     in-out property <bool> above;    // the owner wants it above (bars at the bottom of the window)
+    in-out property <bool> side;     // or beside it (the sidebar without its words)
+    in-out property <length> right;
 }
 
 export component Icon inherits Path {
@@ -143,6 +154,7 @@ export component TipArea {
     in property <string> text;
     in property <bool> hover;
     in property <bool> above;
+    in property <bool> side;
     property <int> id: 0;
     init => {
         self.id = Tip.next-id;
@@ -158,6 +170,8 @@ export component TipArea {
             Tip.bottom = root.absolute-position.y + root.height;
             Tip.owner = root.id;
             Tip.above = root.above;
+            Tip.side = root.side;
+            Tip.right = root.absolute-position.x + root.width;
             Tip.on = true;
         }
     }
@@ -245,8 +259,8 @@ export component TipLayer {
         property <bool> x-on-video: root.avoid && self.x < root.ax + root.aw && self.x + self.w > root.ax;
         property <bool> below-hits: self.x-on-video && self.y-below < root.ay + root.ah && self.y-below + self.height > root.ay;
         property <bool> above-hits: self.x-on-video && self.y-above < root.ay + root.ah && self.y-above + self.height > root.ay;
-        x: clamp(Tip.x - self.w / 2, 6px, root.width - self.w - 6px);
-        y: self.want-below
+        x: Tip.side ? Tip.right + 12px : clamp(Tip.x - self.w / 2, 6px, root.width - self.w - 6px);
+        y: Tip.side ? (Tip.top + Tip.bottom - self.height) / 2 : self.want-below
             ? (self.below-hits && !self.above-hits && self.y-above >= 0 ? self.y-above : self.y-below)
             : (self.above-hits && !self.below-hits && self.y-below + self.height <= root.height ? self.y-below : self.y-above);
         width: self.w;
@@ -331,61 +345,25 @@ component Spinner inherits Rectangle {
     }
 }
 
-// 29 Nov 2026: the part done is a 4.5 px bar in the theme colour whose
-// front end leans exactly like Echo's slants, the part still to go is faint fine slants (1.5 px strokes, 5 px apart).
-// The bar moves one slant at a time, so the gap after it is always the same as between two slants.
-// (maybe later: a 4 px bar whose front is cut at a slant, no slants after it)
+// how far something is: a smooth bar in the theme colour (30 Dec 2026: the rest was slanted ticks)
 export component ProgLine inherits Rectangle {
     in property <float> pct;
-    // a slider: the fill ends here (under the knob) and the ticks start just past it; -1 = a plain progress line
-    in property <length> knob: -1px;
     height: 8px;
-    clip: true;
-    property <int> count: floor(self.width / 5px);
-    // the bar glides to each new value (a jump of many percent too, eased out instead of hopping); a slider follows
-    // the mouse at once
+    // the bar glides to each new value (a jump of many percent too, eased out instead of hopping)
     property <float> shown: clamp(pct, 0, 100);
-    animate shown { duration: root.knob < 0 ? 600ms : 0ms; easing: ease-out; }
-    // 3 Dec 2026: the front moves pixel by pixel (it went one slant = 5 px at a time); k = slants it has passed
-    property <length> front: self.width * root.shown / 100;
-    property <int> k: root.shown > 0 ? ceil(root.front / 5px) : 0;
-    // the front edge leans like the slants (2.4 px over 4 px of height)
-    property <length> top-x: min(self.width, root.front + 1.2px);
-    property <length> bot-x: min(self.width, max(0px, root.front - 1.2px));
-    // the body is a plain rectangle on whole pixels (a Path's half-pixel edges came out jagged in places)
-    if root.knob >= 0 || root.k > 0: Rectangle {
-        x: 0;
+    animate shown { duration: 600ms; easing: ease-out; }
+    Rectangle {
         y: 2px;
-        width: root.knob >= 0 ? root.knob : root.bot-x;
         height: 4px;
-        border-top-left-radius: 2px;
-        border-bottom-left-radius: 2px;
-        background: T.accent;
-    }
-    // the slanted front (progress line only; a slider's knob covers its end)
-    if root.knob < 0 && root.k > 0 && root.top-x > root.bot-x: Path {
-        x: root.bot-x - 0.5px;
-        y: 2px;
-        width: root.top-x - root.bot-x + 0.5px;
-        height: 4px;
-        viewbox-width: self.width / 1px;
-        viewbox-height: 4;
-        fill: T.accent;
-        stroke-width: 0px;
-        commands: "M0 0 H" + (self.width / 1px) + " L0.5 4 H0 Z";
-    }
-    for i in root.count: Path {
-        visible: root.knob >= 0 ? i * 5px > root.knob + 6px : i * 5px > root.front + 1px;
-        x: i * 5px;
-        y: 0;
-        width: 4px;
-        height: 8px;
-        viewbox-width: 4;
-        viewbox-height: 8;
-        commands: "M3.2 0L0.8 8";
-        stroke: T.text.with-alpha(0.13);
-        stroke-width: 1.5px;
-        stroke-line-cap: round;
+        border-radius: 2px;
+        background: T.text.with-alpha(0.10);
+        clip: true;
+        Rectangle {
+            x: 0;
+            width: parent.width * root.shown / 100;
+            border-radius: 2px;
+            background: T.accent;
+        }
     }
 }
 
@@ -410,7 +388,7 @@ component NoteAct inherits Rectangle {
 }
 
 // one row of the notes panel (29 Nov 2026, all in one panel): a message = icon,
-// text, button; a progress box = title + %, the slanted progress line, then its text and button under it with room (12 px)
+// text, button; a progress box = title + %, the progress line, then its text and button under it with room (12 px)
 // 29 Nov 2026: every row gets its kind's colour - a small round icon and a soft fade from the left
 // (green done, red error, the accent for info / running); one message on its own is only as wide as its text
 component NoteView inherits Rectangle {
@@ -433,7 +411,7 @@ component NoteView inherits Rectangle {
     animate height { duration: 180ms; easing: ease-out; enabled: T.motion; }
     // the kind's soft fade from the left (opaque mix, so it follows any theme)
     Rectangle {
-        background: @linear-gradient(90deg, root.k.mix(T.panel, 0.11) 0%, T.panel 40%);
+        background: T.panel;
     }
     // a click puts a message (or a finished box) away; a running job's box stays
     ta := TouchArea {
@@ -674,8 +652,8 @@ export component IconBtn inherits Rectangle {
     // 29 Nov 2026: a tint of the text colour over whatever is behind - dark on light
     // themes, light on dark ones, so custom themes follow - and a red tint on delete
     Rectangle {
-        property <length> l: root.half == "right" ? 0px : root.half == "left" ? root.border-radius - 1px : root.border-radius;
-        property <length> r: root.half == "left" ? 0px : root.half == "right" ? root.border-radius - 1px : root.border-radius;
+        property <length> l: root.half == "right" ? 0px : root.half == "left" ? max(0px, root.border-radius - 1px) : root.border-radius;
+        property <length> r: root.half == "left" ? 0px : root.half == "right" ? max(0px, root.border-radius - 1px) : root.border-radius;
         border-top-left-radius: self.l;
         border-bottom-left-radius: self.l;
         border-top-right-radius: self.r;
@@ -752,18 +730,19 @@ export component IconBtn inherits Rectangle {
     }
 }
 
-// Echo's .btn: 36 px, radius 10, border; .primary = gradient; .danger = red on hover; icon-only = square
+// A button: 36 px high, filled with the buttons' colour, nothing around it. Only one that takes something away is red (`danger` a dark
+// red, `delb` a full one), and one that is switched on (`active`) has the colour as its edge and words.
 export component Btn inherits Rectangle {
     in property <string> text;
     in property <string> icon;
     in property <string> tip;
-    in property <bool> primary;
-    in property <bool> danger;      // red on hover
-    in property <bool> delb;        // Echo's .delb: filled red (dialogs' Delete), lighter red on hover
-    in property <bool> red;         // red icon always (Echo's delete in the player)
-    in property <bool> active;      // yellow border + text (Echo's #ptrim.on)
+    in property <bool> primary;     // the one to take: a little bolder
+    in property <bool> danger;      // takes something away
+    in property <bool> delb;        // the dialogs' Delete: filled red
+    in property <bool> red;         // the same as danger (the player's Delete)
+    in property <bool> active;      // switched on
     in property <bool> small;       // .btn.sm
-    in property <bool> flat;        // the main button without its glow (in a row of buttons)
+    in property <bool> flat;        // (no difference since the buttons have no glow)
     in property <length> text-size: 0px; // other text size (0 = the normal 14 / small 13)
     in property <bool> left-half;   // left part of a split button
     in property <bool> right-half;  // right part of a split button (chevron)
@@ -786,16 +765,15 @@ export component Btn inherits Rectangle {
     border-bottom-left-radius: right-half ? 0 : T.r-m;
     border-top-right-radius: left-half ? 0 : T.r-m;
     border-bottom-right-radius: left-half ? 0 : T.r-m;
-    border-width: primary || brand != transparent ? 0 : 1px;
-    // 29 Nov 2026: outline buttons get an accent edge + a faint accent fill (mixed into
-    // the panel, so it follows any custom theme), delete ones a red fill, the main one a stronger glow + a soft ring
-    border-color: delb ? (hov ? #ff7590 : T.bad) : active ? T.hi-text : danger && hov ? T.bad : hov ? T.accent.mix(T.line, 0.6) : T.line;
-    background: brand != transparent ? (hov ? brand.darker(0.2) : brand) : primary ? T.grad : delb ? (hov ? #ff7590 : T.bad) : !hov ? T.panel : danger ? T.bad.mix(T.panel, 0.14) : T.accent.mix(T.panel, 0.08);
-    drop-shadow-blur: primary && !flat ? 20px : 0;
-    drop-shadow-offset-y: primary && !flat ? 6px : 0;
-    drop-shadow-color: T.accent.with-alpha(primary && hov ? 0.45 : 0.25);
-    animate background, border-color, drop-shadow-color { duration: T.fade; enabled: T.motion && !T.rgb-live; }
-    property <color> fg: brand != transparent ? white : primary ? T.on-accent : active ? T.hi-text : danger && hov ? T.bad : T.text;
+    property <bool> away: root.danger || root.red;
+    border-width: active ? 1px : 0;
+    border-color: T.btn;
+    background: brand != transparent ? (hov ? brand.darker(0.2) : brand) : delb ? (hov ? #ff7590 : T.bad) : away ? T.bad.mix(T.panel, hov ? 0.3 : 0.18)
+        : active ? T.btn.mix(T.panel, hov ? 0.3 : 0.2) : hov ? T.btn.mix(T.on-btn, 0.86) : T.btn;
+    animate background { duration: T.fade; enabled: T.motion && !T.rgb-live; }
+    property <color> fg: brand != transparent || delb ? white : away ? T.bad.mix(T.text, 0.75) : active ? T.text : T.on-btn;
+    // a split button's halves have a thin line between them
+    if root.right-half: Rectangle { x: 0; width: 1px; y: 8px; height: parent.height - 16px; background: root.fg.with-alpha(0.35); }
     // Tab reaches the button (never a click: the page keeps the keys), Enter / Space press it, Echo's
     // :focus-visible ring (2 px accent2, 2 px out)
     fs := FocusScope {
@@ -842,26 +820,6 @@ export component Btn inherits Rectangle {
         hover: root.hov && !ta.pressed;
         above: root.tip-above;
     }
-    // the main button under the mouse: lighter, with a soft ring. Both fade like the outline buttons' edge; a gradient can't
-    // fade by itself, and these used to jump in at once (22 Dec 2026)
-    if root.primary: Rectangle {
-        border-top-left-radius: root.border-top-left-radius;
-        border-bottom-left-radius: root.border-bottom-left-radius;
-        border-top-right-radius: root.border-top-right-radius;
-        border-bottom-right-radius: root.border-bottom-right-radius;
-        background: white.with-alpha(root.hov ? 0.15 : 0);
-        animate background { duration: T.fade; enabled: T.motion; }
-    }
-    if root.primary: Rectangle {
-        x: -3px;
-        y: -3px;
-        width: root.width + 6px;
-        height: root.height + 6px;
-        border-radius: T.r-m + 3px;
-        border-width: 3px;
-        border-color: T.accent.with-alpha(root.hov ? 0.22 : 0);
-        animate border-color { duration: T.fade; enabled: T.motion; }
-    }
     hl := HorizontalLayout {
         padding-left: root.text == "" ? 0 : (root.small ? 11px : 15px);
         padding-right: root.text == "" ? 0 : (root.small ? 11px : 15px);
@@ -884,14 +842,14 @@ export component Btn inherits Rectangle {
             height: root.right-half ? 13px : 16px;
             stroke-width: root.right-half ? 2.4px : 1.8px;
             commands: root.icon;
-            stroke: root.red ? T.bad : root.hov && !root.primary && !root.delb && !root.danger && !root.active ? T.accent-text : root.fg;
+            stroke: root.fg;
         }
         if root.text != "": Text {
             text: root.text;
             vertical-alignment: center;
             font-size: root.text-size > 0 ? root.text-size : root.small ? T.fs-s : T.fs-m;
             font-weight: (root.primary || root.delb || root.brand != transparent ? 600 : 500) + T.fw;
-            color: root.primary ? T.on-accent : root.delb ? white : root.fg;
+            color: root.fg;
         }
     }
 }
@@ -922,30 +880,25 @@ export component Pill inherits Rectangle {
     @children
 }
 
-// 29 Nov 2026: the player's VOL ticks as a meter (status card + storage drawer): slanted ticks, 7 px apart, as
-// many as fit the room it gets; the lit ones in `lit`
-export component SlantTicks inherits Rectangle {
+// How full something is (the sidebar's card, the storage drawer): a plain round bar. `part` = the piece of it the clips are
+export component FillBar inherits Rectangle {
     in property <float> frac;
+    in property <float> part: frac;
     in property <color> lit: T.accent;
-    property <int> count: max(3, floor((self.width - 1px) / 7px));
-    property <int> n: frac <= 0 ? 0 : max(1, min(count, round(frac * count)));
-    min-width: 3 * 7px + 1px;
+    min-width: 22px;
     horizontal-stretch: 1;
     // fills the row's height and centres the ticks: a fixed 12 px sat at the top of a row, 2 px above the
     // texts beside it
     min-height: 12px;
     preferred-height: 12px;
     vertical-stretch: 0;
-    for i in root.count: Path {
-        x: i * 7px;
-        y: (parent.height - 12px) / 2;
-        width: 7.9px;
-        height: 12px;
-        viewbox-width: 7.9;
-        viewbox-height: 12;
-        commands: "M3.9 0H7.9L4 12H0Z";
-        fill: i < root.n ? root.lit : T.text.with-alpha(0.10);
-        stroke-width: 0px;
+    Rectangle {
+        y: (parent.height - 6px) / 2;
+        height: 6px;
+        border-radius: 3px;
+        background: T.text.with-alpha(0.10);
+        Rectangle { x: 0; width: parent.width * clamp(root.frac, 0, 1); border-radius: 3px; background: root.part < root.frac ? T.text.with-alpha(0.28) : root.lit; }
+        if root.part < root.frac && root.part > 0: Rectangle { x: 0; width: max(4px, parent.width * clamp(root.part, 0, 1)); border-radius: 3px; background: root.lit; }
     }
 }
 
@@ -1008,6 +961,10 @@ export global CopyCfg {
     in-out property <string> basic: "50 MB";
     in-out property <string> nitro: "1 GB";
     callback set-default(string);
+    // the player's Discord half: which of the sizes ("free", "basic", "nitro", "custom") and what it says
+    in-out property <string> discord: "free";
+    in-out property <string> discord-size: "20 MB";
+    callback set-discord(string);
     // the sizes as numbers ("· fits" hints), the clip's size from its "22.7 MB" text, and the
     // Custom box (Echo's discord_custom_mb)
     in-out property <float> free-mb: 20;
@@ -1099,7 +1056,7 @@ export component SSwitch inherits Rectangle {
         y: 3px;
         width: 16px;
         height: 16px;
-        border-radius: T.r-s - 3px; // the switch's corner minus the 3 px gap (U10)
+        border-radius: max(0px, T.r-s - 3px); // the switch's corner minus the 3 px gap (U10)
         background: root.on ? T.on-accent : T.muted;
         animate x { duration: 150ms; easing: ease-out; enabled: T.motion; }
     }
@@ -1206,6 +1163,16 @@ export component CopyMenuBody inherits MenuIn {
     in property <bool> about;   // several monitors: joined into one picture, that's the most it can take
     callback picked(string);
     callback cancel();      // Esc in the Custom box (close the menu)
+    // opened from the player's Discord half: the marked one is that half's size
+    in property <bool> disc;
+    property <string> mark: root.disc ? CopyCfg.discord : CopyCfg.def;
+    function set-mark(k: string) {
+        if (!root.disc) {
+            CopyCfg.set-default(k);
+        } else if (k != "full") {
+            CopyCfg.set-discord(k);
+        }
+    }
     // the clip's size in MB (-1 = unknown: no fits / smaller notes)
     property <float> clip-mb: root.size-text == "" ? -1 : CopyCfg.mb-of(root.size-text);
     pure function note(mb: float) -> string {
@@ -1268,18 +1235,18 @@ export component CopyMenuBody inherits MenuIn {
                     size: root.size-text != "" ? root.size-text : Tr.t("Original");
                     note: root.size-text == "" ? "" : root.about ? Tr.t("at most") : Tr.t("original");
                     good: true;
-                    def: CopyCfg.def == "full";
+                    def: root.mark == "full";
                     clicked => { root.picked("full"); }
-                    right-clicked => { CopyCfg.set-default("full"); }
+                    right-clicked => { root.set-mark("full"); }
                 }
                 t2 := CopyTile {
                     name: Tr.t("Discord Free");
                     size: CopyCfg.free;
                     note: root.note(CopyCfg.free-mb);
                     good: root.clip-mb >= 0 && root.clip-mb <= CopyCfg.free-mb;
-                    def: CopyCfg.def == "free";
+                    def: root.mark == "free";
                     clicked => { root.picked("free"); }
-                    right-clicked => { CopyCfg.set-default("free"); }
+                    right-clicked => { root.set-mark("free"); }
                 }
             }
             Row {
@@ -1288,18 +1255,18 @@ export component CopyMenuBody inherits MenuIn {
                     size: CopyCfg.basic;
                     note: root.note(CopyCfg.basic-mb);
                     good: root.clip-mb >= 0 && root.clip-mb <= CopyCfg.basic-mb;
-                    def: CopyCfg.def == "basic";
+                    def: root.mark == "basic";
                     clicked => { root.picked("basic"); }
-                    right-clicked => { CopyCfg.set-default("basic"); }
+                    right-clicked => { root.set-mark("basic"); }
                 }
                 t4 := CopyTile {
                     name: Tr.t("Nitro");
                     size: CopyCfg.nitro;
                     note: root.note(CopyCfg.nitro-mb);
                     good: root.clip-mb >= 0 && root.clip-mb <= CopyCfg.nitro-mb;
-                    def: CopyCfg.def == "nitro";
+                    def: root.mark == "nitro";
                     clicked => { root.picked("nitro"); }
-                    right-clicked => { CopyCfg.set-default("nitro"); }
+                    right-clicked => { root.set-mark("nitro"); }
                 }
             }
         }
@@ -1309,13 +1276,13 @@ export component CopyMenuBody inherits MenuIn {
             height: 40px;
             border-radius: T.r-m;
             border-width: 1phx;
-            border-color: CopyCfg.def == "custom" ? T.accent.with-alpha(0.6) : T.text.with-alpha(0.09);
-            background: CopyCfg.def == "custom" ? T.accent.with-alpha(0.09) : transparent;
+            border-color: root.mark == "custom" ? T.accent.with-alpha(0.6) : T.text.with-alpha(0.09);
+            background: root.mark == "custom" ? T.accent.with-alpha(0.09) : transparent;
             cta := TouchArea {
                 clicked => { mfs.focus(); }
                 pointer-event(e) => {
                     if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
-                        CopyCfg.set-default("custom");
+                        root.set-mark("custom");
                     }
                 }
             }
@@ -1330,7 +1297,7 @@ export component CopyMenuBody inherits MenuIn {
                     vertical-alignment: center;
                     horizontal-stretch: 1;
                 }
-                if CopyCfg.def == "custom": Text {
+                if root.mark == "custom": Text {
                     text: Tr.t("default");
                     font-size: T.fs-xs;
                     font-weight: 600 + T.fw;

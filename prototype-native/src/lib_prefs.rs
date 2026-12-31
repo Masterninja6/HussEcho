@@ -16,6 +16,7 @@ thread_local! {
 }
 
 const SORTS: [&str; 5] = ["new", "old", "big", "long", "name"];
+const GROUPS: [&str; 3] = ["day", "game", "none"];
 
 /// once at start: the remembered picks + the filter panel's search box
 pub fn wire(a: &AppWindow, lib: &Rc<LibModel>, sync: Rc<dyn Fn(bool)>) {
@@ -28,6 +29,18 @@ pub fn wire(a: &AppWindow, lib: &Rc<LibModel>, sync: Rc<dyn Fn(bool)>) {
             }
         });
     }
+    {
+        let (w, lib, sync) = (a.as_weak(), lib.clone(), sync.clone());
+        a.on_set_lib_group(move |g| {
+            if let Some(a) = w.upgrade() {
+                a.set_lib_group(g.clone());
+            }
+            *lib.group.borrow_mut() = g.to_string();
+            lib.refresh();
+            sync(false);
+            crate::lib_fx::ui_set("lib_group", serde_json::json!(g.as_str()));
+        });
+    }
     restore(a, lib, sync);
 }
 
@@ -36,6 +49,10 @@ fn restore(a: &AppWindow, lib: &Rc<LibModel>, sync: Rc<dyn Fn(bool)>) {
     if let Some(s) = crate::lib_fx::ui_get("lib_sort").as_str().filter(|s| SORTS.contains(s)) {
         *lib.sort.borrow_mut() = s.to_string();
         a.set_sort(s.into());
+    }
+    if let Some(s) = crate::lib_fx::ui_get("lib_group").as_str().filter(|s| GROUPS.contains(s)) {
+        *lib.group.borrow_mut() = s.to_string();
+        a.set_lib_group(s.into());
     }
     if let Some(v) = crate::lib_fx::ui_get("lib_view").as_bool() {
         a.set_list_view(v);

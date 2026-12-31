@@ -69,6 +69,38 @@ fn at(dir: &Path, key: &str) -> PathBuf {
     dir.join(format!("{key}.png"))
 }
 
+include!(concat!(env!("OUT_DIR"), "/gameicons.rs"));
+
+/// The icon that comes with the app for a game's folder. A longer name is its series' ("Call of Duty Black Ops 6" -> Call of Duty)
+fn built_in(folder: &str) -> Option<&'static [u8]> {
+    let k = key(folder);
+    let k = match k.as_str() {
+        "cs2" | "csgo" | "counterstrike" | "counterstrikeglobaloffensive" => "counterstrike2",
+        "r6" | "r6s" | "siege" | "rainbow6" => "rainbowsixsiege",
+        "apex" => "apexlegends",
+        "cod" | "warzone" => "callofduty",
+        "rl" => "rocketleague",
+        "val" => "valorant",
+        "tf2" => "teamfortress2",
+        "ow2" => "overwatch2",
+        "gtarp" => "fivem",
+        "mc" => "minecraft",
+        k => k,
+    };
+    let one = |n: &str| BUILT_IN.iter().find(|(x, _)| *x == n).map(|(_, png)| *png);
+    one(k).or_else(|| BUILT_IN.iter().filter(|(x, _)| x.len() >= 8 && k.starts_with(x)).max_by_key(|(x, _)| x.len()).map(|(_, png)| *png))
+}
+
+/// Puts the app's own icon for this folder's game where the website's would be; true = it's there now
+pub fn place(folder: &str) -> bool {
+    if cfg!(test) {
+        return false;
+    }
+    let Some(png) = built_in(folder) else { return false };
+    let to = icon_file(folder);
+    !to.is_file() && to.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(&to, png).is_ok()
+}
+
 /// goes up when pictures arrived: whoever showed a letter looks again
 pub static CAME: AtomicU32 = AtomicU32::new(0);
 
@@ -77,8 +109,8 @@ pub static CAME: AtomicU32 = AtomicU32::new(0);
 pub fn missing(folder: &str) {
     static ASKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
     let k = key(folder);
-    if k.is_empty() || cfg!(test) {
-        return; // a test never loads anything
+    if k.is_empty() || cfg!(test) || !echo_core::net::ORIGINAL {
+        return; // a test never loads anything, and HussEcho has its icons with it
     }
     {
         let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
@@ -150,6 +182,16 @@ mod tests {
         assert!(at(&dir, &key("Counter-Strike 2")).is_file() && at(&dir, "cs2").is_file());
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn known_games_have_their_icon_with_the_app() {
+        for g in ["Fortnite", "VALORANT", "Counter-Strike 2", "CS2", "Call of Duty: Black Ops 6", "Call of Duty BO", "Minecraft", "Apex Legends"] {
+            assert!(built_in(g).is_some_and(|p| p.starts_with(b"\x89PNG")), "{g}");
+        }
+        for g in ["", "Edits", "Unsorted", "My best ones", "Rusty Lake"] {
+            assert!(built_in(g).is_none(), "{g}");
+        }
     }
 
     /// the list as it is on the website

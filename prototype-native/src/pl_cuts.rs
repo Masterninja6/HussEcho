@@ -208,6 +208,8 @@ pub mod sound {
         reading: (PathBuf, u64),
         /// the list was opened: mpv has all the sounds ready, so a change is heard without a gap
         ready: bool,
+        /// the button was pressed for this clip
+        asked: bool,
         /// the clip has sound of programs without a track of their own
         others: bool,
         player: Option<Rc<RefCell<Player>>>,
@@ -234,7 +236,7 @@ pub mod sound {
         })
     }
 
-    /// Every clip opens as it was recorded (Huss, 28 Dec 2026): what was changed counts while it's open, for Copy, Save and Save copy
+    // Every clip opens as it was recorded (Huss, 28 Dec 2026): what was changed counts while it's open, for Copy, Save and Save copy
     thread_local! {
         static ANALYSIS: RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> = const { RefCell::new(None) };
     }
@@ -254,11 +256,13 @@ pub mod sound {
         assert!(ANALYSIS.with(|a| a.borrow().is_none()));
     }
 
+    thread_local! { static SOON: slint::Timer = slint::Timer::default(); }
     fn forget() {
         cancel_analysis();
+        SOON.with(|t| t.stop());
         OPEN.with(|o| {
             let mut o = o.borrow_mut();
-            (o.clip, o.mix, o.others, o.ready) = Default::default();
+            (o.clip, o.mix, o.others, o.ready, o.asked) = Default::default();
             o.reading = (PathBuf::new(), o.reading.1 + 1);
         });
     }
@@ -273,7 +277,16 @@ pub mod sound {
     pub fn opened(a: &AppWindow) {
         forget();
         a.global::<Snd>().set_note("".into());
+        a.global::<Snd>().set_reading(false);
         show(a);
+        // which sounds it has is read a moment after it plays: the list is there when the button is pressed (30 Dec 2026)
+        let w = a.as_weak();
+        SOON.with(|t| t.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(900), move || {
+            let (Some(a), Some(p)) = (w.upgrade(), OPEN.with(|o| o.borrow().player.clone())) else { return };
+            if a.get_player_open() && p.try_borrow().is_ok() {
+                open(&a, &p);
+            }
+        }));
     }
 
     /// a new clip, Cancel: everything as recorded
@@ -327,6 +340,17 @@ pub mod sound {
         g.on_open(move || {
             if let Some(a) = w.upgrade() {
                 open(&a, &player);
+                // from now on mpv has all the sounds ready
+                let now = OPEN.with(|o| {
+                    let mut o = o.borrow_mut();
+                    o.asked = true;
+                    let now = !o.ready && !o.mix.rows.is_empty();
+                    o.ready |= now;
+                    now
+                });
+                if now {
+                    play();
+                }
             }
         });
         let w = app.as_weak();
@@ -357,11 +381,13 @@ pub mod sound {
             return;
         }
         g.set_rows(Default::default());
+        // (another clip's list may still have been on its way)
+        g.set_reading(false);
         if c.cloud.is_some() {
             return g.set_note("Download the clip first".into());
         }
         let Some(ff) = crate::sheets::ffmpeg() else { return g.set_note("This needs ffmpeg (Echo's copy wasn't found)".into()) };
-        g.set_note("Loading…".into());
+        g.set_reading(true);
         let kept = c.thumbs.join(format!("{}.edsound.json", c.path.file_stem().unwrap_or_default().to_string_lossy()));
         let (w, clip) = (a.as_weak(), c.path.clone());
         let held = crate::clip_work::reads(&crate::cloud::rel_of(&c));
@@ -391,6 +417,7 @@ pub mod sound {
                 }
                 // (under its name of now: it may have been renamed since)
                 let clip = OPEN.with(|o| std::mem::take(&mut o.borrow_mut().reading.0));
+                a.global::<Snd>().set_reading(false);
                 let now = OPEN.with(|o| o.borrow().player.clone()).and_then(|p| p.borrow().clip);
                 if now.and_then(|i| crate::LIB.with(|l| l.borrow().as_ref().map(|l| l.clip(i).path.clone()))).as_ref() != Some(&clip) {
                     return;
@@ -398,10 +425,12 @@ pub mod sound {
                 a.global::<Snd>().set_note(if mix.rows.is_empty() { "No sound in this clip" } else { "" }.into());
                 OPEN.with(|o| {
                     let mut o = o.borrow_mut();
-                    (o.clip, o.mix, o.others, o.ready) = (clip, mix, s.other, true);
+                    let asked = o.asked;
+                    (o.clip, o.mix, o.others, o.ready) = (clip, mix, s.other, asked);
                 });
                 play();
                 show(&a);
+                a.global::<Snd>().set_reading(false);
             });
         });
     }

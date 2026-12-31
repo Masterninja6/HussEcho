@@ -77,19 +77,25 @@ pub fn bookmarks(known: &Known) -> Vec<Bookmark> {
             return Bookmark::plain(*t);
         }
         let ace = low.split(|c: char| !c.is_alphanumeric()).any(|w| w == "ace");
-        let kind = if low.contains("ace") && !ace { "star" } else { crate::autoclip::mark_kind("", name) };
+        let kind = if low.contains("ace") && !ace { "star" } else { crate::markkind::of(name) };
         Bookmark::typed(*t, kind, name)
     };
     known.marks.iter().map(one).collect()
 }
 
 impl Run {
-    /// first folder under the root = the game (Medal: Clips\<Game>\…, Moments: <Game>\…)
+    /// The folders it is in under the root, the game first (Medal: Clips\<Game>\…, Moments: <Game>\…): sub-folders somebody made stay as they are.
+    /// Not the ones an app makes by itself: "Clips", "Videos", and one per match with the date in its name.
     pub fn folder(&self, f: &Path) -> String {
         const NOT_A_GAME: [&str; 9] = ["clips", "videos", "recordings", "captures", "moments", "exported clips", "exports", "exported", "highlights"];
-        let rel = f.strip_prefix(&self.root).unwrap_or(f);
-        let game = rel.components().rev().skip(1).last().map(|c| c.as_os_str().to_string_lossy().to_string()).filter(|g| !NOT_A_GAME.contains(&g.to_lowercase().as_str()));
-        let mut folder = game.filter(|_| self.game_folders).map(|g| crate::library::clean_folder(&g)).unwrap_or_default();
+        if !self.game_folders {
+            return String::new();
+        }
+        let rel = f.strip_prefix(&self.root).ok().and_then(Path::parent).unwrap_or(Path::new(""));
+        let keep = |n: &String| !n.is_empty() && !NOT_A_GAME.contains(&n.to_lowercase().as_str()) && n.chars().filter(char::is_ascii_digit).count() < 6;
+        let names: Vec<String> = rel.components().map(|c| crate::library::clean_folder(&c.as_os_str().to_string_lossy())).filter(keep).take(4).collect();
+        let Some((game, subs)) = names.split_first() else { return String::new() };
+        let mut folder = game.clone();
         for _ in 0..8 {
             match self.alias.iter().find(|(k, _)| k.eq_ignore_ascii_case(&folder)) {
                 // other capitals are another folder on Linux, so they count too
@@ -97,6 +103,7 @@ impl Run {
                 _ => break,
             }
         }
+        let folder = std::iter::once(&folder).chain(subs).cloned().collect::<Vec<_>>().join("/");
         if crate::library::folder_reserved(&folder) { String::new() } else { folder }
     }
 
@@ -195,6 +202,24 @@ mod tests {
         assert_eq!((v["Old"]["note"].as_str(), v["Ace"]["tags"][0].as_str(), v.get("Star only")), (Some("hi"), Some("ranked"), None));
         assert!(with_tags(None, &new).is_some());
         assert_eq!(with_tags(Some("{\"Old\":{\"ta"), &new), None);
+    }
+
+    #[test]
+    fn the_folders_come_along_as_they_are() {
+        let root = PathBuf::from("Medal").join("Clips");
+        let r = Run { ff: PathBuf::new(), root: root.clone(), clips: PathBuf::new(), game_folders: true, alias: vec![("Valorant".into(), "VALORANT".into())], list: List::default(), taken: HashSet::new() };
+        for (at, want) in [
+            ("a.mp4", ""),
+            ("Fortnite/a.mp4", "Fortnite"),
+            ("Valorant/Aces/With Sam/a.mp4", "VALORANT/Aces/With Sam"),
+            ("Clips/Fortnite/a.mp4", "Fortnite"),
+            ("Fortnite/Exports/a.mp4", "Fortnite"),
+            ("VALORANT/VALORANT_11-20-2025_21-14-3/a.mp4", "VALORANT"),
+            ("1/2/3/4/5/6/a.mp4", "1/2/3/4"),
+        ] {
+            assert_eq!(r.folder(&root.join(at)), want, "{at}");
+        }
+        assert_eq!(Run { game_folders: false, ..r }.folder(&root.join("Fortnite/a.mp4")), "");
     }
 
     /// two and a half seconds with `sounds` separate tones, each its own pitch

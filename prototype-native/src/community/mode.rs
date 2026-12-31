@@ -57,7 +57,7 @@ pub fn choice() -> &'static str {
 /// is there enough on the page to ask about it? The update check's answer says so (cloud/src/appcommunity.js READY), so
 /// nothing is asked for while Community is off
 pub fn offered() -> bool {
-    echo_core::net::ORIGINAL && crate::autoclip::allowed("community") && !stopped()
+    echo_core::net::ORIGINAL && crate::flags::allowed("community") && !stopped()
 }
 
 /// the server switched it off for everybody

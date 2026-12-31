@@ -1,6 +1,6 @@
 // Echo's cloud menu (Copy share link + "Expires" chips, Upload / Free up space / Download /
 // Delete from the cloud / Stop sharing). Rust: src/cloud.rs. The Storage window is in space.slint.
-import { T, MenuIn, Closing, Btn, Ic, Icon, IconBtn, MenuRow, SlantTicks, HoverC } from "theme.slint";
+import { T, MenuIn, Closing, Btn, Ic, Icon, IconBtn, MenuRow, FillBar, HoverC } from "theme.slint";
 import { Tr } from "i18n.slint"; // app languages (src/i18n.rs)
 import { EdgeLight } from "edgelight.slint"; // the soft light on a menu's top edge
 import { SegBox, SegPart } from "segs.slint";
@@ -208,13 +208,10 @@ export component CloudMenuBody inherits MenuIn {
                 padding-right: 4px;
                 Rectangle {
                     border-radius: T.r-m;
-                    background: @linear-gradient(135deg, T.g0.mix(T.panel, 0.8) 0%, T.g1.mix(T.panel, 0.8) 55%, T.g2.mix(T.panel, 0.8) 100%);
-                    drop-shadow-blur: 12px;
-                    drop-shadow-offset-y: 4px;
-                    drop-shadow-color: T.accent.with-alpha(0.18);
+                    background: T.btn.mix(T.panel, 0.85);
                     Rectangle {
                         border-radius: T.r-m;
-                        background: T.grad;
+                        background: T.btn;
                         opacity: lta.has-hover ? 1 : 0;
                         animate opacity { duration: T.fade; enabled: T.motion; }
                     }

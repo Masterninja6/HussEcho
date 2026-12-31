@@ -178,10 +178,25 @@ pub fn act(a: &AppWindow, store: &Rc<RefCell<Store>>, r: &Refresh, act: &str) ->
         }
         "themereset" => {
             let e = || json!("");
-            match store.borrow_mut().write(&[("theme", e()), ("theme_accent", e()), ("theme_bg", e()), ("theme_hi", e())]) {
+            match store.borrow_mut().write(&[("theme", json!("flat")), ("theme_accent", json!(crate::look::ACCENT)), ("theme_bg", e()), ("theme_btn", e()), ("theme_rgb", json!([])), ("look_corners", json!(10)), ("look_blur", json!(14))]) {
                 Ok(()) => changed(true),
                 Err(e) => crate::toast(a, e),
             }
+            r();
+        }
+        // a picture of your own behind the app
+        "lookpic" => {
+            let (w, store, r) = (a.as_weak(), store.clone(), r.clone());
+            crate::lib_pick::pick_file_ui("Pick a picture", "Pictures", &["png", "jpg", "jpeg", "webp"], move |p| {
+                let Some(a) = w.upgrade() else { return };
+                if let Some(e) = store.borrow_mut().set("look_pic", &p.to_string_lossy()) {
+                    crate::toast(&a, e);
+                }
+                r();
+            });
+        }
+        "lookpicclear" => {
+            let _ = store.borrow_mut().set("look_pic", "");
             r();
         }
         // Echo's drawCloudLock button
@@ -358,14 +373,14 @@ pub fn after_set(a: &AppWindow, store: &Rc<RefCell<Store>>, key: &str) {
         "mic" => a.set_rec_mic_use(store.borrow().b("mic")),
         "push_to_talk" => a.set_rec_ptt(store.borrow().b("push_to_talk")),
         "mic_volume" => a.set_rec_mic_vol(store.borrow().n("mic_volume") as f32),
-        "lib_cols" | "hover_play" | "play_cpu" => crate::apply_theme(a, &store.borrow()),
+        "lib_cols" | "hover_play" | "play_cpu" | "home_page" => crate::apply_theme(a, &store.borrow()),
         "max_storage_gb" => {
             let gb = store.borrow().n("max_storage_gb") as u64;
             crate::storage::CAP_GB.store(gb, std::sync::atomic::Ordering::Relaxed);
             lib_changed(a); // the meters show the new limit at once
             if gb > 0 {
                 let (_, total) = over_limit(gb);
-                if total > gb * 1_000_000_000 {
+                if total > gb * echo_core::storagecap::GB {
                     crate::toast(a, format!("Your clips use {}. The oldest go to the {} until they fit. Favourites stay.", crate::library::fmt_size(total), bin()));
                     let (w, store) = (a.as_weak(), store.clone());
                     slint::Timer::single_shot(Duration::from_secs(4), move || {
@@ -409,11 +424,12 @@ fn set_clips_dir(a: &AppWindow, store: &Rc<RefCell<Store>>, r: &Refresh, p: &str
 /// Before Echo itself ends (Quit, an update, the window's X without a tray): asks about edits that would go with it. They went
 /// without a word (23 Dec 2026). `show` brings the window up for the question.
 pub fn leave_first(a: &AppWindow, show: impl FnOnce(&AppWindow), then: impl FnOnce(&AppWindow) + 'static) {
-    if !crate::edui::unsaved().0 {
+    // the edit is kept: the editor offers it again (drafts.rs)
+    if !crate::edui::unsaved().0 || crate::drafts::keep().is_ok() {
         return then(a);
     }
     show(a);
-    crate::confirm_box(a, "Leave editor?", "Your edits haven't been exported and will be lost.", "Leave", then);
+    crate::confirm_box(a, "Leave editor?", "Your edit couldn't be saved and will be lost.", "Leave", then);
 }
 
 fn restart_offer(a: &AppWindow) {
@@ -526,7 +542,7 @@ fn over_limit(_gb: u64) -> (Vec<usize>, u64) {
 /// a worker; `done(report)` on the UI thread (storagenote.rs shows it).
 pub fn enforce_storage(gb: u64, done: impl FnOnce(echo_core::storagecap::Report) + 'static) {
     use echo_core::storagecap::{pick, Clip, Report};
-    let limit = gb * 1_000_000_000;
+    let limit = gb * echo_core::storagecap::GB;
     let Some(l) = lib().filter(|l| gb > 0 && l.favs_sure()) else { return done(Report { limit, ..Default::default() }) };
     let (ids, _) = over_limit(gb);
     let favs = l.favs.borrow().clone();
@@ -1187,7 +1203,7 @@ pub fn storage_after_save(a: &AppWindow) {
 /// one limit check on screen
 pub fn storage_note(a: &AppWindow, r: echo_core::storagecap::Report) {
     let level = echo_core::storagecap::level(r.total, r.limit);
-    let gb = r.limit / 1_000_000_000;
+    let gb = r.limit / echo_core::storagecap::GB;
     // clips that had to go but couldn't (no Trash on that drive, a file in use): nothing was deleted for good. Said
     // once per run - the next saves try again and would say it each time; "favourites are over" would be wrong here
     static STUCK_SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

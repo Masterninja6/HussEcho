@@ -33,15 +33,20 @@ export component SideMe inherits Rectangle {
     in property <bool> signed;        // to Echo Cloud, with Community off
     in property <bool> settings-on;   // Settings is open
     in property <bool> own;           // HussEcho: whose app this is, no account
+    in property <bool> slim;          // the sidebar without its words: the two buttons above each other
+    in property <bool> names-off;
     callback open;
     callback settings;
+    callback names;
     property <bool> known: root.community && Co.signed && Co.me.name != "";
-    height: 32px;
+    height: root.slim ? 68px : 32px;
     // both 2 px down: halfway between the ticks above and the window's edge
     me := Rectangle {
         x: 0;
         y: 2px;
-        width: min(parent.width - 44px, line.preferred-width);
+        visible: !root.slim;
+        height: 30px;
+        width: max(0px, min(parent.width - 78px, line.preferred-width));
         // no box under the mouse: the icon and the word fade up together, like the rows above
         property <color> word: ta.has-hover ? T.text.mix(T.muted, 0.65) : T.muted;
         animate word { duration: 240ms; easing: ease-out; enabled: T.motion && !T.rgb-live; }
@@ -78,15 +83,33 @@ export component SideMe inherits Rectangle {
             }
         }
     }
-    gear := Rectangle {
-        x: parent.width - self.width + 6px;
+    fold := Rectangle {
+        x: root.slim ? (parent.width - self.width) / 2 : parent.width - self.width - 28px;
         y: 2px;
         width: 32px;
+        height: 30px;
+        property <color> ink: fa.has-hover ? T.text.mix(T.muted, 0.65) : T.muted.mix(T.dim, 0.6);
+        animate ink { duration: 240ms; easing: ease-out; enabled: T.motion && !T.rgb-live; }
+        Icon {
+            width: 20px;
+            height: 20px;
+            stroke-width: 1.6px;
+            stroke: fold.ink;
+            commands: "M5 4.5h14a1.5 1.5 0 0 1 1.5 1.5v12a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 18V6A1.5 1.5 0 0 1 5 4.5z M9 4.5v15 " + (root.names-off ? "M13.5 9.5L16 12l-2.5 2.5" : "M16 9.5L13.5 12l2.5 2.5");
+        }
+        fa := TouchArea { mouse-cursor: pointer; clicked => { root.names(); } }
+        TipArea { text: Tr.t(root.names-off ? "Show names" : "Hide names"); hover: fa.has-hover; above: !root.slim; side: root.slim; }
+    }
+    gear := Rectangle {
+        x: root.slim ? (parent.width - self.width) / 2 : parent.width - self.width + 6px;
+        y: root.slim ? 36px : 2px;
+        width: 32px;
+        height: 30px;
         property <color> ink: root.settings-on ? T.accent-text : ga.has-hover ? T.text.mix(T.muted, 0.65) : T.muted.mix(T.dim, 0.6);
         animate ink { duration: 240ms; easing: ease-out; enabled: T.motion && !T.rgb-live; }
         SideIcon { icon: Ic.gear; fill-icon: Ic.gear; ink: gear.ink; on: root.settings-on; }
         ga := TouchArea { mouse-cursor: pointer; clicked => { root.settings(); } }
-        TipArea { text: Tr.t("Settings"); hover: ga.has-hover; above: true; }
+        TipArea { text: Tr.t("Settings"); hover: ga.has-hover; above: !root.slim; side: root.slim; }
     }
     menu := PopupWindow {
         x: 0;

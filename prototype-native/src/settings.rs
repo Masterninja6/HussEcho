@@ -39,17 +39,17 @@ fn defaults() -> Value {
         "mic_denoise": true, "keys_on_clips": false, "cleanup_days": 0, "lib_view": "grid",
         "shrink_old": false, "shrink_days": 30, "shrink_av1": true, "smart_bitrate": true, "capture_cursor": true,
         "share_watermark": true, "cloud_1440": false, "smart_quality": 72, "pad_buttons": 0, "pad_seconds": 0, "watermark_style": "off", "watermark_size": 100,
-        "theme": if cfg!(target_os = "linux") { "system" } else { "" }, "theme_accent": "", "theme_bg": "", "theme_hi": "",
+        // the look (look.rs). "" as the theme = nobody picked one yet; an empty button colour = the buttons have the theme's
+        "theme": if cfg!(target_os = "linux") { "system" } else { "" }, "theme_accent": "", "theme_bg": "", "theme_btn": "",
+        "look_corners": 10, "look_blur": 14, "look_pic": "", "look_dim": 35,
         "monitor": "", "encoder_gpu": "", "mix_mode": "all", "vol_game": 1.0, "vol_discord": 1.0, "vol_browser": 1.0, "vol_music": 1.0,
-        "mix_game": true, "mix_discord": true, "mix_browser": false, "mix_music": false, "mic_mono": false,
+        "mix_game": true, "mix_discord": true, "mix_browser": false, "mix_music": false,
         "cloud_free_after": false, "cloud_max_gb": 0, "link_days": 0, "up_limit": 0, "auto_copy_link": false, "cloud_upload": "favs", "cloud_download": false, "dl_v": 1,
         "capture": "screen", "codec": "h264", "buffer_in": "drive", "ec_email": "", "cloud_accounts": [], "cloud_target": "",
         // Quality > Recording: "" = the same as Clipping; the tab shown last. Without them here set() said "unknown setting".
         "quality_tab": "", "rec_resolution": "", "rec_rc": "", "rec_preset": "very_high",
         // the library grid: clips per row (fewer when the window is narrow), play a clip under the mouse
-        "lib_cols": "4", "hover_play": true, "play_cpu": false,
-        "auto_clips": false, "auto_do": "clip", "auto_before": 15, "auto_after": 5, "auto_max": 20,
-        "auto_gap": 0, "auto_pause": 0, "auto_skip_own": true, "auto_tag": true, "auto_popup": "on", "auto_sound": "auto", "auto_volume": 0.5
+        "lib_cols": "4", "hover_play": true, "play_cpu": false, "home_page": true, "start_page": "home",
     })
 }
 
@@ -117,12 +117,6 @@ impl Store {
                 v.entry(k).or_insert(dv);
             }
         }
-        // the games are off until they're picked, their events have their own starting value
-        for s in &crate::autoclip::SOURCES {
-            v.entry(s.key).or_insert(Value::Bool(false));
-            v.entry(format!("{}_do", s.key)).or_insert(Value::String(crate::autoclip::first_do(s.key).into()));
-            for e in s.events { v.entry(e.0).or_insert(Value::Bool(e.2)); }
-        }
         Store { file, v, found, listening: String::new(), sec: "hotkeys".into(), query: String::new(), games: vec![], usage: vec![], total: 0, monitors: vec![], mics: vec![], mic_test: String::new(), voice_test: String::new(), mic_default: String::new(), outs: Default::default() }
     }
 
@@ -159,9 +153,7 @@ impl Store {
         for (k, val) in keys {
             disk.insert(k.to_string(), val.clone());
             // picked by hand, so a new default leaves it alone
-            for (key, picked) in [(crate::pcstart::KEY, crate::pcstart::PICKED), ("copy_default", crate::copy_home::PICKED)] {
-                if *k == key { disk.insert(picked.into(), Value::Bool(true)); }
-            }
+            if *k == crate::pcstart::KEY { disk.insert(crate::pcstart::PICKED.into(), Value::Bool(true)); }
             if *k == crate::pcstart::MIN { disk.insert(crate::pcstart::MIN_V.into(), Value::from(1)); }
         }
         if let Some(d) = self.file.parent() {
@@ -200,12 +192,11 @@ impl Store {
                 let max = (avg / self.smart_pct()).round().clamp(4.0, 80.0);
                 self.write(&[("bitrate_mbps", json!(max as u64))])
             }
-            k if k.starts_with(crate::autopick::PRE) => {
-                let w = crate::autopick::write(&k[crate::autopick::PRE.len()..], val == "true", |k| self.b(k))?;
-                self.write(&w)
+            // the setup's Old clips step: which of the found folders come along (import.rs)
+            k if k.starts_with(crate::import::TICK) => {
+                crate::import::tick(&k[crate::import::TICK.len()..], val == "true");
+                return None;
             }
-            // the switch in front of the auto-clips' sound; the list next to it says which one
-            "auto_sound_on" => self.write(&[("auto_sound", json!(if val == "true" { "auto" } else { "off" }))]),
             "rec_when" => self.write(&[("only_while_game", json!(val != "all")), ("record_discord_calls", json!(val == "calls"))]),
             // "always" leaves the other one as it is: it does nothing then
             "admin_when" => match val {
@@ -319,28 +310,24 @@ impl Store {
                 self.write(&[("clips_dir", json!(p))])
             }
             "theme" => {
-                let mut k = vec![("theme", json!(val))];
-                // custom without colours yet: start from the current look
-                if val == "custom" && self.s("theme_accent").is_empty() {
-                    let p = theme_vars(&self.s("theme"), "", "", "");
-                    k.push(("theme_accent", json!(p.accent_hex)));
-                    k.push(("theme_bg", json!(p.bg_hex)));
-                }
+                let mut k = self.own_look();
+                k.push(("theme", json!(val)));
                 self.write(&k)
             }
-            "theme_accent" | "theme_bg" | "theme_hi" => {
+            "theme_accent" | "theme_bg" | "theme_btn" => {
                 let h = val.trim();
-                let h = if h.starts_with('#') { h.to_string() } else { format!("#{h}") };
-                if parse_hex(&h).is_none() {
-                    return Some("Use a colour like #7c5cff".into());
+                let h = if h.is_empty() || h.starts_with('#') { h.to_string() } else { format!("#{h}") };
+                if parse_hex(&h).is_none() && !(h.is_empty() && key == "theme_btn") {
+                    return Some("Use a colour like #3b82f6".into());
                 }
-                self.write(&[(key, json!(h.to_lowercase()))])
+                let mut k = self.own_look();
+                k.push((key, json!(h.to_lowercase())));
+                self.write(&k)
             }
             // no default on purpose: a missing one means "never asked" (community::mode::chosen)
             k if k == "community" || crate::community::mode::is_want(k) => self.write(&[(key, json!(val == "true"))]),
             _ => {
-                // plain keys: the type comes from Echo's default, or from load()'s value (the auto-clip games and their
-                // events aren't in defaults(): their switches said "unknown setting" from 1 Dec 2026)
+                // plain keys: the type comes from Echo's default, or from load()'s value
                 let d = defaults();
                 let v = match d.get(key).or_else(|| self.v.get(key)) {
                     Some(Value::Bool(_)) => json!(val == "true"),
@@ -355,11 +342,26 @@ impl Store {
         match r {
             // applied at once + "Settings saved" (theme changes quietly)
             Ok(()) => {
-                crate::lib_set::changed(key.starts_with("theme") || key == "quality_tab"); // (switching the Quality tab: no "Settings saved")
+                crate::lib_set::changed(key.starts_with("theme") || key.starts_with("look_") || key == "quality_tab"); // (switching the Quality tab: no "Settings saved")
                 None
             }
             Err(e) => Some(e),
         }
+    }
+
+    /// which look and colours are on now
+    pub fn look(&self) -> crate::look::Pick {
+        crate::look::pick(&self.s("theme"), &self.s("theme_accent"), &self.s("theme_bg"))
+    }
+
+    /// Before the first change to the look: what a theme from before (or none) looked like, written down as one of the three, so that
+    /// changing one colour leaves the others as they are
+    fn own_look(&self) -> Vec<(&'static str, Value)> {
+        if crate::look::own(&self.s("theme")) {
+            return vec![];
+        }
+        let p = self.look();
+        vec![("theme", json!(p.id)), ("theme_accent", json!(p.accent)), ("theme_bg", json!(if p.id == "light" { String::new() } else { p.bg }))]
     }
 
     fn hotkeys(&self) -> Vec<Value> {
@@ -559,8 +561,6 @@ const LENGTHS: [u64; 9] = [15, 30, 60, 120, 180, 300, 600, 900, 1200];
 
 use crate::bitratehint::rec_mbps; // the Quality page's suggested bitrate (moved there 8 Dec 2026)
 
-const SECOND_KEY: &str = "For a shorter or longer clip than your first key.";
-
 // ---------- rows ----------
 
 /// one row while building (turned into Slint's SRow at the end)
@@ -617,9 +617,8 @@ fn days_opts(v: &[(u32, &str)]) -> Vec<(String, String, String)> {
 }
 
 
-/// the self-test's button + result lines (lib_set keeps the state). Settings = Echo's #stres (every
-/// check + a summary); setup = Echo's #sutest (only the problems in red, or one green line). opts: (kind, name, detail)
-fn self_test_row(r: &mut R, setup: bool) {
+/// the self-test's button + result lines (lib_set keeps the state). every check + a summary. opts: (kind, name, detail)
+fn self_test_row(r: &mut R) {
     let (running, res) = crate::lib_set::self_test_state();
     if running {
         // 11 Nov 2026: counts down the 6 s of recording (lib_set ticks once a second), then the checks
@@ -636,15 +635,7 @@ fn self_test_row(r: &mut R, setup: bool) {
     }
     r.opts = match res {
         None => vec![],
-        Some(Err(e)) => vec![opth(if setup { "badline" } else { "bad" }, "", &e)],
-        Some(Ok(rows)) if setup => {
-            let bad: Vec<_> = rows.iter().filter(|x| !x.1).map(|(n, _, d)| opth("badline", "", &format!("× {n}: {d}"))).collect();
-            if bad.is_empty() {
-                vec![opth("okline", "", "✓ Everything works. You're ready to clip.")]
-            } else {
-                bad
-            }
-        }
+        Some(Err(e)) => vec![opth("bad", "", &e)],
         Some(Ok(rows)) => {
             let bad = rows.iter().filter(|x| !x.1).count();
             let mut v: Vec<_> = rows.iter().map(|(n, ok, d)| opth(if *ok { "ok" } else { "bad" }, n, d)).collect();
@@ -924,121 +915,80 @@ impl Store {
     fn section_here(&self, sec: &str) -> (String, String, Vec<B>, String) {
         let bx = |title: &str, rows: Vec<R>| B { title: title.into(), btn: String::new(), act: String::new(), rows };
         match sec {
+            // no page: the editor's Captions panel shows these two (they were on App Settings until 30 Dec 2026)
+            "captions" => {
+                let model = self.sel("caption_model", "Speech model", "Runs on your PC. A new one is downloaded once.", vec![opt("base", "Fast (~150 MB)"), opt("small", "Accurate (~470 MB)")]);
+                ("Captions".into(), String::new(), vec![bx("", vec![self.caption_lang(), model])], String::new())
+            }
             "setup" => {
                 let find = |sec: &str, f: &dyn Fn(&R) -> bool| -> Option<R> { self.section(sec).2.into_iter().flat_map(|b| b.rows).find(|r| f(r)) };
-                // 29 Nov 2026: one step at a time (ui/setup.slint); the box titles are the step names.
-                // Language is drawn by the setup itself (its own list), so its box has no rows.
-                let mut out = vec![bx("Language", vec![])];
+                // Five short steps, one at a time (ui/setup.slint); the boxes' titles are the steps' names, their texts are in setup.rs
+                let name = crate::i18n::LANGS.iter().find(|(c, _)| *c == crate::i18n::current()).map_or("English", |(_, n)| *n);
+                let lang = R { kind: "button", label: "Language".into(), vtext: name.into(), btn: "Change".into(), act: "langpick".into(), ..Default::default() };
+                let mut out = vec![
+                    bx("Look", vec![R { kind: "themes", ..Default::default() }, lang]),
+                    bx("First page", vec![R { kind: "startpair", key: "start_page".into(), value: self.s("start_page"), ..Default::default() }]),
+                ];
+                let mut keys = vec![];
                 if let Some(mut hk) = find("hotkeys", &|r| r.kind == "hotkey") {
                     hk.label = "Save key".into();
                     hk.act.clear();
-                    hk.sub = "Press it in a game to save what just happened. Click it to pick another key. You can add more keys and lengths in Settings › Hotkeys.".into();
-                    let mut keys = vec![hk];
+                    hk.sub = "Click it to pick another key. The time next to it is how much a clip goes back.".into();
+                    keys.push(hk);
                     // once Echo records: press it here, and the line turns green (firstday.rs)
                     if let Some((on, sub)) = crate::firstday::try_row(self.hotkeys().first().and_then(|h| h["keys"].as_str()).unwrap_or("")) {
                         keys.push(R { kind: "try", sub, on, ..Default::default() });
                     }
-                    // a second key for another length
-                    if let Some(mut k2) = find("hotkeys", &|r| r.key == "hk:1") {
-                        k2.label = "Second save key".into();
-                        k2.sub = SECOND_KEY.into();
-                        keys.push(k2);
-                    } else {
-                        keys.push(self.button("Second save key", SECOND_KEY, "Add key", "hkadd"));
-                    }
-                    // the controller's keys are save keys too: here instead of a step of their own, so the list fits the smallest window
-                    keys.push(R { opts: vec![], ..self.pad_row(0) });
-                    out.push(bx("Save key", keys));
                 }
-                // on for new installs since 23 Dec 2026 (pcstart.rs), so it comes early and isn't one of the optional steps
-                out.push(bx("Start with PC", vec![self.sw("start_with_windows", if cfg!(windows) { "Start with Windows" } else { "Start with your PC" }, "")]));
-                let mut mic = vec![];
+                keys.push(self.sw("start_with_windows", if cfg!(windows) { "Start with Windows" } else { "Start with your PC" }, "Echo waits in the background. When this is off, your save key does nothing until you open Echo."));
+                out.push(bx("Save key", keys));
                 // the switch on its own row, then the mic to use (greyed out while the switch is off)
-                mic.push(self.sw("mic", "Record my mic", "When off, your voice isn't in clips."));
+                let mut rows = vec![self.sw("mic", "Record my mic", "When off, your voice isn't in clips.")];
                 if let Some(mut m) = find("audio", &|r| r.key == "mic_device") {
                     m.label = "Microphone".into();
                     m.sub = "Pick your headset if the default is something else.".into();
                     m.key2.clear();
                     m.why.clear();
                     m.dep = !self.b("mic");
-                    mic.push(m);
+                    rows.push(m);
                 }
                 let mut t = self.button("Mic test", "Say something during the 3 seconds.", "Test mic", "mictest");
                 if !self.mic_test.is_empty() {
                     t.sub = self.mic_test.clone();
                 }
-                mic.push(t);
-                mic.extend(self.sound_test_row());
-                out.push(bx("Microphone", mic));
-                // the setup's own list (ui/setup.slint QualityRow): one row per preset - what it suits, what it records,
-                // about how big a 30 s clip gets (Mbps x 30 / 8; with Smart bitrate that's the average, busy moments more)
+                rows.push(t);
+                // the setup's own list (ui/setup.slint QualityRow): one row per preset - what it records, what it suits, about how big a
+                // 30 s clip gets (Mbps x 30 / 8; with Smart bitrate that's the average, busy moments more)
+                rows.push(R { kind: "qhead", label: "Quality".into(), ..Default::default() });
                 let cur = self.presets_row().value;
-                // Above it, whether the desktop is recorded too (22 Dec 2026, it was only in Settings > Games): first, or a small window hides it
-                let mut q: Vec<R> = find("games", &|r| r.key == "rec_when").into_iter().collect();
-                q.extend(PRESETS
-                    .iter()
-                    .map(|p| R {
-                        kind: "qopt",
-                        key: "preset".into(),
-                        key2: p.0.into(),
-                        on: cur == p.0,
-                        label: p.1.into(),
-                        sub: match p.0 {
-                            "low" => "For older PCs and laptops.",
-                            "std" => "Smooth and sharp on most PCs.",
-                            "high" => "Your screen's full sharpness. Needs a good graphics card.",
-                            _ => "The most detail. Needs a strong graphics card.",
-                        }
-                        .into(),
-                        vtext: if p.2 == "native" { format!("Your screen's resolution · {} FPS", p.3) } else { format!("{}p · {} FPS", p.2, p.3) },
-                        value: format!("{} MB", p.4 * 30 / 8),
-                        // translated here, then in capitals (the text list skips words written in capitals)
-                        why: if p.0 == "std" { crate::i18n::tr("Recommended").to_uppercase() } else { String::new() },
-                        ..Default::default()
-                    }));
-                let note = if cur.is_empty() {
-                    "You have your own quality settings. Picking one here replaces them. You can change the bitrate, FPS and video format in Settings › Quality."
-                } else {
-                    "You can change the bitrate, FPS and video format in Settings › Quality."
-                };
-                q.push(R { kind: "qnote", sub: note.into(), ..Default::default() });
-                // 10 Dec 2026: Record whole games is offered here too (also Settings > Quality > Recording and the Record button's menu)
-                q.push(self.sw("auto_record", "Record whole games", "Record each game as one long video, from opening to closing. Your save key keeps working."));
-                out.push(bx("Quality", q));
-                out.push(bx("Auto-clips", self.auto_pick_rows()));
-                // the same rows as Settings > Storage: shrink (when + switch), AV1 when the card can, limit, auto-delete
-                let disk: Vec<R> = ["shrink_days", "shrink_av1", "max_storage_gb", "cleanup_days"]
-                    .iter()
-                    .filter_map(|k| find("storage", &|r| r.key == *k))
-                    .map(|mut r| {
-                        r.btn.clear();
-                        r.act.clear();
-                        r
-                    })
-                    .collect();
-                out.push(bx("Disk space", disk));
-                // Echo's drawSetupImport: the text, the apps found, then "Somewhere else?" / "Nothing found
-                // automatically." + [Choose folder…] [Remind me later]
-                let mut imp: Vec<R> = vec![R {
-                    kind: "info",
-                    sub: "Did you use Medal, SteelSeries Moments, Outplayed or another app? Echo can copy your old clips with their dates and game folders. The old app keeps its files.".into(),
+                rows.extend(PRESETS.iter().map(|p| R {
+                    kind: "qopt",
+                    key: "preset".into(),
+                    key2: p.0.into(),
+                    on: cur == p.0,
+                    label: p.1.into(),
+                    sub: match p.0 {
+                        "low" => "For older PCs and laptops.",
+                        "std" => "Smooth and sharp on most PCs.",
+                        "high" => "Your screen's full sharpness. Needs a good graphics card.",
+                        _ => "The most detail. Needs a strong graphics card.",
+                    }
+                    .into(),
+                    vtext: if p.2 == "native" { format!("Your screen's resolution · {} FPS", p.3) } else { format!("{}p · {} FPS", p.2, p.3) },
+                    value: format!("{} MB", p.4 * 30 / 8),
+                    // translated here, then in capitals (the text list skips words written in capitals)
+                    why: if p.0 == "std" { crate::i18n::tr("Recommended").to_uppercase() } else { String::new() },
                     ..Default::default()
-                }];
-                imp.extend(
-                    crate::import::lines(std::path::Path::new(&self.s("clips_dir")))
-                        .into_iter()
-                        .map(|(label, sub, btn, act)| self.button(&label, &sub, &btn, &act)),
-                );
-                let mut more = self.button("", if imp.len() > 1 { "Somewhere else?" } else { "Nothing found automatically." }, "Choose folder…", "import");
-                more.btn2 = if crate::lib_set::import_reminder_set() { "Will remind you".into() } else { "Remind me later".into() };
-                more.act2 = "impremind".into();
-                imp.push(more);
-                // bringing old clips along matters to most people moving over, so it comes right after the basics
-                let at = out.iter().position(|b| b.title == "Auto-clips").map_or(out.len(), |i| i + 1);
-                out.insert(at, bx("Old clips", imp));
-                if crate::community::mode::offered() || crate::community::mode::on() {
-                    let note = R { kind: "qnote", sub: "You can switch it on or off any time in Settings › Community.".into(), ..Default::default() };
-                    out.insert(at + 1, bx("Community", vec![R { kind: "copair", ..self.sw("community", "", "") }, note]));
+                }));
+                out.push(bx("Mic and quality", rows));
+                // only when another clip app's folder was found on this PC
+                let mut old: Vec<R> = crate::import::ticks(std::path::Path::new(&self.s("clips_dir")))
+                    .into_iter()
+                    .map(|(key, app, label, sub, on)| R { kind: "tick", value: app.chars().next().unwrap_or('?').to_string(), icon: crate::import::app_icon(&app), key, label, sub, on, ..Default::default() })
+                    .collect();
+                if !old.is_empty() {
+                    old.push(self.button("", "Somewhere else?", "Choose folder…", "import"));
+                    out.push(bx("Old clips", old));
                 }
                 ("Welcome to Echo".into(), String::new(), out, String::new())
             }
@@ -1067,15 +1017,14 @@ impl Store {
                     ..Default::default()
                 };
                 let mut q = vec![
-                    presets,
                     self.seg("resolution", "Resolution", vec![opt("native", "Native"), opt("1440", "1440p"), opt("1080", "1080p"), opt("720", "720p")]),
                     self.seg("fps", "Frame rate", vec![opt("30", "30"), opt("60", "60"), opt("120", "120"), opt("144", "144")]),
                     bitrate,
                 ];
                 // Resolution's own hint (Echo shows it in the label line)
-                q[1].sub = "Echo never enlarges the picture".into();
+                q[0].sub = "Echo never enlarges the picture".into();
                 if crate::specs::slow_graphics() && (fps > 30.0 || self.s("codec") != "h264") {
-                    q.insert(1, self.button(
+                    q.insert(0, self.button(
                         "Built-in graphics",
                         "This PC records with the graphics built into its processor. 30 FPS and H.264 leave the most performance for your game.",
                         "Use 30 FPS + H.264",
@@ -1102,7 +1051,7 @@ impl Store {
                 let mons = crate::monlist::choices(&self.monitors, &self.s("monitor")).iter().map(|(id, name)| opt(id, name)).collect();
                 // Windows: the monitor menu under the recording status picks them (screens.rs writes the same setting), one place is enough
                 let mut cap = if cfg!(windows) && !echo_core::net::ORIGINAL {
-                    vec![R { kind: "info", sub: "Pick the monitors to record in the monitor menu under the recording status. HDR monitors are converted to normal colours.".into(), ..Default::default() }]
+                    vec![R { kind: "info", sub: "You pick the monitors in the recording menu at the top. HDR monitors are converted to normal colours.".into(), ..Default::default() }]
                 } else {
                     vec![self.sel("monitor", "Monitor", "HDR monitors are converted to normal colours automatically.", mons)]
                 };
@@ -1113,13 +1062,12 @@ impl Store {
                     "codec",
                     "Video format",
                     vec![
-                        opth("h264", "H.264", "Plays in Discord, in browsers and on phones."),
+                        opth("h264", "H.264", "Plays in Discord, in browsers and on phones. Editor exports always use it."),
                         opth("hevc", "HEVC", "About 30-40% smaller at the same quality. May not play in Discord."),
                         opth("av1", "AV1", "The smallest files at the same quality. Needs a Radeon RX 7000 / GeForce RTX 40 or newer."),
                     ],
                 ));
                 cap.push(self.buffer_row());
-                cap.push(R { kind: "info", sub: "Editor exports and Discord-size copies are always H.264.".into(), ..Default::default() });
                 // 29 Nov 2026: split like OBS - Clipping (hotkeys + replay buffer) and Recording (Record button)
                 let rec_tab = self.s("quality_tab") == "rec";
                 let mut tab = self.seg(
@@ -1133,10 +1081,9 @@ impl Store {
                 tab.value = if rec_tab { "rec" } else { "clip" }.into();
                 tab.sub = if rec_tab { "For the Record button. Longer recordings can use a higher frame rate and bitrate." } else { "For your clip hotkeys and the replay buffer." }.into();
                 let boxes = if rec_tab {
-                    cap.insert(0, R { kind: "info", sub: "Monitor, mouse pointer and video format are the same for Clipping and Recording.".into(), ..Default::default() });
-                    vec![bx("Settings for", vec![tab]), bx("Recording", self.rec_rows()), bx("Capture", cap)]
+                    vec![bx("Settings for", vec![tab]), bx("Recording", self.rec_rows()), bx("Clips and recordings", cap)]
                 } else {
-                    vec![bx("Settings for", vec![tab]), bx("Preset", q), bx("Capture", cap)]
+                    vec![bx("Settings for", vec![tab]), bx("Preset", vec![presets]), bx("Your own values", q), bx("Clips and recordings", cap)]
                 };
                 ("Quality".into(), "Set how sharp and smooth your clips are and how much space they take.".into(), boxes, String::new())
             }
@@ -1182,7 +1129,8 @@ pub type PBox = (SharedString, SharedString, SharedString, Vec<SRow>);
 
 /// a list's choices, in the picked language
 fn sopts(o: Vec<(String, String, String)>) -> ModelRc<SOpt> {
-    ModelRc::new(VecModel::from(o.into_iter().map(|(v, l, s)| SOpt { value: v.into(), label: crate::i18n::tr(&l).into(), sub: crate::i18n::tr(&s).into() }).collect::<Vec<_>>()))
+    let tint = |v: &str| if v.starts_with('#') && parse_hex(v).is_some() { col(v) } else { Color::default() };
+    ModelRc::new(VecModel::from(o.into_iter().map(|(v, l, s)| SOpt { tint: tint(&v), value: v.into(), label: crate::i18n::tr(&l).into(), sub: crate::i18n::tr(&s).into() }).collect::<Vec<_>>()))
 }
 
 fn to_boxes(b: Vec<B>) -> Vec<PBox> {
@@ -1274,7 +1222,7 @@ pub fn apply(model: &VecModel<SBox>, inner: &mut Vec<std::rc::Rc<VecModel<SRow>>
     model.set_vec(boxes);
 }
 
-// ---------- themes (Echo's THEMES + themeVars) ----------
+// ---------- the colours of the look that is on (look.rs) ----------
 
 pub struct Palette {
     pub bg: Color,
@@ -1289,7 +1237,11 @@ pub struct Palette {
     pub accent: Color,
     pub accent2: Color,
     pub hi: Color,
-    pub grad: [Color; 3],
+    /// the big buttons, and the text on them
+    pub btn: Color,
+    pub on_btn: Color,
+    pub light: bool,
+    pub glass: bool,
     /// 11 Nov 2026: text / icons drawn ON the accent or its gradient (Save clip, Done, switches, chips): near-black
     /// on a light accent, white on a dark one
     pub on_accent: Color,
@@ -1344,36 +1296,6 @@ pub fn on_colour(fill: &str) -> &'static str {
         "#ffffff"
     }
 }
-
-pub(crate) const THEMES: [(&str, &str, &str, &str, [&str; 3], &str); 23] = [
-    ("", "Violet", "#7c5cff", "#9d85ff", ["#8b6cff", "#6a4cf5", "#4f7bff"], "#0d0d10"),
-    ("ocean", "Ocean", "#2fa8e0", "#7cc9f0", ["#4cc3f0", "#2f8fe0", "#3b5cf0"], "#0b0e12"),
-    ("ember", "Ember", "#f07a1a", "#ffa154", ["#ffa154", "#f07a1a", "#e0484a"], "#100d0b"),
-    ("emerald", "Emerald", "#2fbf86", "#6fd9ab", ["#6fd9ab", "#2fbf86", "#1d9a9a"], "#0b100e"),
-    // 9 Nov: Crimson = his Custom look (accent #e03232 on #0d0d10; the rest derived like Custom does)
-    ("crimson", "Crimson", "#e03232", "#e97070", ["#e55151", "#e03232", "#a82626"], "#0d0d10"),
-    ("rose", "Rosé", "#e0609e", "#f29ac4", ["#f29ac4", "#e0609e", "#9b5be0"], "#100c0f"),
-    ("slate", "Slate", "#8a96a8", "#c3ccd8", ["#c3ccd8", "#8a96a8", "#5d6a7c"], "#0c0d0f"),
-    ("frost", "Frost", "#4fb8f0", "#9ad8f8", ["#bfe8ff", "#4fb8f0", "#5a7cf0"], "#0a0e12"),
-    ("lime", "Lime", "#8fcf3c", "#b8e57e", ["#c5ef8a", "#8fcf3c", "#2fae6f"], "#0c0f0a"),
-    ("gold", "Gold", "#e0a93a", "#f0cb7a", ["#f5d68a", "#e0a93a", "#c06a2a"], "#100e0a"),
-    ("midnight", "Midnight", "#6a6ff0", "#a3a6fa", ["#a3a6fa", "#6a6ff0", "#3a3fb8"], "#08080f"),
-    // 13 Nov 2026: four more everyday themes = the same 24 cards as Aimdot. Coral = Aimdot's own look (its exact values,
-    // Aimdot settings/src/theme.rs). Text on the accent (on_colour): Coral white (3.1:1, like Aimdot), Plum white
-    // (4.2:1), Mono near-black on the light grey (15:1, all greys - only the yellow highlight stays), Sand near-black (9.8:1)
-    ("coral", "Coral", "#ef6a4c", "#f49782", ["#ff8f6b", "#ef6a4c", "#e0485e"], "#0d0d10"),
-    ("plum", "Plum", "#c13fd6", "#dc8ae9", ["#d77ae6", "#c13fd6", "#7f2fc0"], "#140d16"),
-    ("mono", "Mono", "#e4e4e7", "#f4f4f5", ["#ffffff", "#e4e4e7", "#a1a1aa"], "#0b0b0c"),
-    ("sand", "Sand", "#d2b48c", "#e6d2b4", ["#ecdcc0", "#d2b48c", "#a0805a"], "#14120e"),
-    ("christmas", "Christmas", "#e0484a", "#f08a8a", ["#f08a8a", "#e0484a", "#2f9e5a"], "#0a100c"),
-    ("autumn", "Autumn", "#e07a2a", "#f0a868", ["#f5c27a", "#e07a2a", "#a8402a"], "#110d09"),
-    ("halloween", "Halloween", "#f08a1a", "#ffb15a", ["#ffb15a", "#f08a1a", "#8a3ae0"], "#0e0a12"),
-    ("winter", "Winter", "#7cc4ec", "#b8e2f8", ["#e2f4ff", "#7cc4ec", "#5a86d8"], "#0a0d12"),
-    ("rain", "Rain", "#6f9bd1", "#a3c2e8", ["#c4d8f0", "#6f9bd1", "#4a6a9a"], "#0d1015"),
-    ("light", "Light", "#6a4cf5", "#7c5cff", ["#9d85ff", "#6a4cf5", "#4f7bff"], "#f4f4f7"),
-    ("paper", "Paper", "#c0602a", "#d9844a", ["#e8a06a", "#c0602a", "#9a3f2a"], "#f6f2ea"),
-    ("system", "Match system", "", "", ["", "", ""], ""),
-];
 
 pub(crate) fn parse_hex(h: &str) -> Option<(f32, f32, f32)> {
     let h = h.trim().trim_start_matches('#');
@@ -1474,28 +1396,23 @@ fn ask_light() -> bool {
     !k.trim().is_empty() && !k.contains("dark")
 }
 
-/// Echo's themeVars(): the whole palette from a theme id (+ custom colours)
-pub fn theme_vars(id: &str, accent: &str, bg: &str, hi_c: &str) -> Palette {
-    // "Match system": the desktop's light / dark setting -> Light / Violet, like Echo
-    let id = if id == "system" { if system_light() { "light" } else { "" } } else { id };
-    let t = THEMES.iter().find(|t| t.0 == id && id != "system");
-    let (a, a2, g, b) = match t {
-        Some(t) if id != "custom" => (t.2.to_string(), t.3.to_string(), [t.4[0].to_string(), t.4[1].to_string(), t.4[2].to_string()], t.5.to_string()),
-        _ => {
-            let a = if parse_hex(accent).is_some() { accent.to_string() } else { "#7c5cff".into() };
-            let mut b = if parse_hex(bg).is_some() { bg.to_string() } else { "#0d0d10".into() };
-            for _ in 0..12 {
-                if lum(&b) <= 0.16 {
-                    break;
-                }
-                b = mix(&b, "#000000", 0.2);
+/// the whole palette from the look and its colours; `btn` = the buttons' own colour, empty = the theme's
+pub fn theme_vars(id: &str, accent: &str, bg: &str, btn: &str) -> Palette {
+    let p = crate::look::pick(id, accent, bg);
+    let (a, mut b) = (p.accent, p.bg);
+    // text has to stay readable: a background is dark, or as bright as paper
+    if lum(&b) < 0.6 {
+        for _ in 0..12 {
+            if lum(&b) <= 0.16 {
+                break;
             }
-            (a.clone(), mix(&a, "#ffffff", 0.3), [mix(&a, "#ffffff", 0.15), a.clone(), mix(&a, "#000000", 0.25)], b)
+            b = mix(&b, "#000000", 0.2);
         }
-    };
-    // the highlight: a slightly darker accent (the old fixed yellow looked off next to most accents); a highlight
-    // someone picked for their custom theme stays
-    let hi = if id == "custom" && parse_hex(hi_c).is_some() { hi_c.to_string() } else { mix(&a, "#000000", 0.15) };
+    }
+    let a2 = mix(&a, "#ffffff", 0.3);
+    let btn = if parse_hex(btn).is_some() { btn.to_string() } else { a.clone() };
+    // the highlight: a slightly darker accent
+    let hi = mix(&a, "#000000", 0.15);
     let light = lum(&b) > 0.5;
     let (rail, panel, panel2, line, hover, text, muted, dim) = if light {
         (mix(&b, "#000000", 0.035), "#ffffff".into(), mix(&b, "#000000", 0.045), mix(&b, "#000000", 0.11), mix(&b, "#000000", 0.18), "#16161c", "#55555f", "#86868f")
@@ -1515,7 +1432,10 @@ pub fn theme_vars(id: &str, accent: &str, bg: &str, hi_c: &str) -> Palette {
         accent: col(&a),
         accent2: col(&a2),
         hi: col(&hi),
-        grad: [col(&g[0]), col(&g[1]), col(&g[2])],
+        btn: col(&btn),
+        on_btn: col(on_colour(&btn)),
+        light,
+        glass: p.id == "glass",
         on_accent: col(on_colour(&a)),
         hi_text: col(&readable(&hi, &panel, text)),
         accent_text: col(&readable(&a2, &panel, text)),
@@ -1524,15 +1444,15 @@ pub fn theme_vars(id: &str, accent: &str, bg: &str, hi_c: &str) -> Palette {
     }
 }
 
-/// the theme cards (Echo's .themegrid); settings.slint lays them out as many per row as fit (13 Nov 2026)
-pub fn theme_cards(cur: &str, accent: &str, bg: &str, hi: &str) -> ModelRc<ThemeCard> {
-    let mut all: Vec<(&str, &str)> = THEMES.iter().map(|t| (t.0, t.1)).collect();
-    all.push(("custom", "Custom"));
-    let cards: Vec<ThemeCard> = all
+/// the looks to pick from, each in the colours it would have
+pub fn theme_cards(st: &Store) -> ModelRc<ThemeCard> {
+    let now = st.look();
+    let bg = if now.id != "light" { now.bg } else if crate::look::own(&st.s("theme")) { st.s("theme_bg") } else { String::new() };
+    let cards: Vec<ThemeCard> = crate::look::LOOKS
         .iter()
         .map(|(id, name)| {
-            let p = theme_vars(id, accent, bg, hi);
-            ThemeCard { id: (*id).into(), name: (*name).into(), on: *id == cur, bg: p.bg, rail: p.rail, panel: p.panel, accent: p.accent, text: p.text }
+            let p = theme_vars(id, &now.accent, &bg, &st.s("theme_btn"));
+            ThemeCard { id: (*id).into(), name: (*name).into(), on: *id == now.id, bg: p.bg, rail: p.rail, panel: p.panel, accent: p.btn, text: p.text, glass: p.glass }
         })
         .collect();
     ModelRc::new(VecModel::from(cards))
@@ -1638,7 +1558,7 @@ mod rows; // more rows of the page (admin games, voice command)
 #[path = "settings_order.rs"]
 mod order; // the list of pages and the search
 #[path = "settings_rec.rs"]
-mod rec; // Hotkeys, Audio, Games, Auto-clips
+mod rec; // Hotkeys, Audio, Games
 #[path = "settings_clips.rs"]
 mod clips; // Storage, Sharing, Cloud
 #[path = "settings_echo.rs"]

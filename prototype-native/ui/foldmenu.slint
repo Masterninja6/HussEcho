@@ -10,6 +10,7 @@ import { Tr } from "i18n.slint"; // app languages (src/i18n.rs)
 export component FolderMenu inherits Rectangle {
     in property <bool> real;          // a real folder on disk (else every line says how to make one: "notreal")
     in property <bool> empty;         // no clips in it: "Delete folder" is offered
+    in property <bool> own-icon;      // its icon was picked by hand
     in property <[string]> merge-to;  // the other folders it can be merged into
     callback act(string);             // "new" / "rename" / "merge:<to>" / "delete" / "open" / "notreal"
     property <length> px;
@@ -65,6 +66,14 @@ export component FolderMenu inherits Rectangle {
                 CtxRow {
                     text: Tr.t("Rename folder…"); icon: Ic.edit;
                     clicked => { root.pick(root.real ? "rename" : "notreal"); }
+                }
+                CtxRow {
+                    text: Tr.t("Change icon…"); icon: Ic.image;
+                    clicked => { root.pick("icon"); }
+                }
+                if root.own-icon: CtxRow {
+                    text: Tr.t("Back to the usual icon"); icon: Ic.image;
+                    clicked => { root.pick("iconoff"); }
                 }
                 // Echo's "Merge into <folder>" + "Merge into the main folder" (asks first)
                 if root.real: CtxSep { }

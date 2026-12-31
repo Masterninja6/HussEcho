@@ -25,9 +25,14 @@ Tick the monitors you want and each one is saved as its own picture inside the c
 Game, voice chat, browser, music and your mic are recorded separately, so you can change the volume of each while you watch and when you copy the clip.
 
 ### Home shows what's new
-The clips you haven't looked at yet are right there: watch, trim, copy for Discord, keep or delete.
+Your new clips, edits you left half done, clips from this day in earlier years, and your games. Don't want it? Switch it off and HussEcho opens with your library.
 
-![Home with the newest clip](docs/pictures/home.png)
+![Home with the newest clips](docs/pictures/home.png)
+
+### Your look
+Flat, Glass or Light, in your own colours, with your own picture behind it if you like. The sidebar can shrink to its icons.
+
+![Appearance: theme, colours, buttons and corners](docs/pictures/look.png)
 
 ### Editor built in
 Trim, cut out parts, add text and captions, join clips into one video, or make a GIF.
@@ -37,14 +42,14 @@ Trim, cut out parts, add text and captions, join clips into one video, or make a
 ### And the rest
 - **Light on your PC**: your graphics card does the recording, and the app is written in Rust.
 - **Copy for Discord**: shrinks a clip to fit the upload limit, ready to paste.
-- **Auto-clips**, off until you turn them on: Counter-Strike 2, Dota 2, Rocket League, Minecraft (Java) and Steam achievements.
-- **Import** your old clips from Medal and other clip apps, with their dates.
+- **Folders per game**, with the game's icon. Give any folder your own icon with a right-click.
+- **Import** your old clips from Medal and other clip apps, with their dates and folders.
 - **Your own cloud**: back clips up to a NAS folder, Google Drive or a server of yours. Nothing is uploaded unless you connect one.
 - **Admin games**: can run as administrator so your clip key works in those too.
 
 ## Good to know
 
-- There are **no automatic updates**. New versions show up on the [Releases](../../releases) page; install them over the old one.
+- When there is a new version, HussEcho shows a pop-up. Open it and click **Restart HussEcho**: it updates itself. It can also do that alone while you are away: **Settings > App Settings > Update by itself**. Version 1.0.0 can't do this yet, so download the new installer once.
 - Only one can record at a time, so close the original Echo first if you have it. They share the same settings and clip library.
 - The games in the pictures are made up for this page.
 
@@ -52,7 +57,7 @@ Trim, cut out parts, add text and captions, join clips into one video, or make a
 
 HussEcho is Huss's own version of **[Echo](https://github.com/Resister0/echoclip)**, the open-source clip recorder by its original makers, who did most of the work here. It is based on Echo 2.0.68 and changed in December 2026. It isn't made or supported by them, so please don't send them HussEcho problems. Their readme is in [README-ECHO.md](README-ECHO.md).
 
-What's different: clips with every monitor, quality per monitor, a new look and name, a folder as the cloud, many fixes ([FIXLOG.md](FIXLOG.md)), and everything that talks to the original's servers is switched off (accounts, Community, share links, statistics, updates).
+What's different: clips with every monitor, quality per monitor, a new look and name, a folder as the cloud, many fixes ([FIXLOG.md](FIXLOG.md)), and everything that talks to the original's servers is switched off (accounts, Community, share links, statistics).
 
 **Open source. Download it, use it, change it, share it, build your own version from it.** The licence is the GNU GPL, version 3 or later ([LICENSE](LICENSE)): if you share your own version, share its source too and keep the credits. No warranty. The installer also contains FFmpeg, mpv, rclone and the Vulkan loader.
 

@@ -128,6 +128,10 @@ pub struct VideoTrack {
     pub name: String,
     pub w: u32,
     pub h: u32,
+    /// from when to when it has a picture, in seconds of the clip: a monitor switched on while recording starts late. `video_tracks` doesn't
+    /// look (0 to the end)
+    pub from: f64,
+    pub to: f64,
 }
 
 /// The pictures of a clip in their order. Empty when it can't be read.
@@ -186,7 +190,7 @@ fn video_track(f: &mut File, ts: u64, te: u64) -> Option<VideoTrack> {
     let (ss, se) = find(f, ns, ne, b"stbl")?;
     let (es, _) = find(f, ss, se, b"stsd")?;
     let size = bytes::<4>(f, es + 8 + 32)?;
-    Some(VideoTrack { name, w: u16::from_be_bytes([size[0], size[1]]) as u32, h: u16::from_be_bytes([size[2], size[3]]) as u32 })
+    Some(VideoTrack { from: 0.0, to: f64::INFINITY, name, w: u16::from_be_bytes([size[0], size[1]]) as u32, h: u16::from_be_bytes([size[2], size[3]]) as u32 })
 }
 
 fn sound_track(f: &mut File, ts: u64, te: u64) -> Option<SoundTrack> {

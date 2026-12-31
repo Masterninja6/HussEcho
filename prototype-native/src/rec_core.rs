@@ -160,13 +160,13 @@ pub enum Ev {
     /// a clip was saved / a recording stopped: library refresh, the "Saving clip…" box ends. The id is the save's
     /// from Ev::Saving (None = no card belongs to it: a paused recorder, the long recording)
     Saved(Option<u64>, Result<String, String>),
+    /// a clip's file is whole and has its picture, the rest of the save still runs
+    Written(String),
     /// "Saving clip…" box + a "Saving clip…" card in the library: save id, seconds, folder the clip goes to (Echo's
     /// save_target). 24 Nov 2026: one card per save - two quick saves showed only one (and the 2nd replaced the 1st)
     Saving(u64, u32, String),
     /// the long recording's card (saveprog.rs): save id, its line, folder, seconds
     SaveProgress(u64, String, String, u32),
-    /// a clip got a tag from Echo itself (auto-clips): its name without the extension, the tag
-    Tag(String, String),
     /// Settings changed on disk: header hotkey chips
     Settings,
     /// tray / second launch: bring the window up
@@ -194,11 +194,6 @@ fn now_secs() -> f64 {
 }
 pub(crate) fn fmt_len(s: u32) -> String {
     if s >= 60 && s % 60 == 0 { format!("{} min", s / 60) } else if s >= 60 { format!("{}:{:02}", s / 60, s % 60) } else { format!("{s} s") }
-}
-
-/// The status card's time: 120 -> "2:00", 3600 -> "1:00:00".
-fn fmt_clock(s: u32) -> String {
-    if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
 }
 
 /// Before anything reads settings: Linux maps the Windows folder variables Echo's code uses (same as Echo's main()).
@@ -264,6 +259,7 @@ pub fn wire(app: &AppWindow) {
     recorder::set_rclone_pass(&cfg.rclone_pass);
     let _ = REC.set(Recorder::new(cfg.clone()));
     let _ = recorder::wholewin::WAITS.set(crate::onlywin::hold);
+    let _ = recorder::WRITTEN.set(|p| push(Ev::Written(p.to_string())));
     #[cfg(target_os = "linux")]
     crate::linux::wait_for_old(); // 16 Dec 2026: an update / restart waits for the old Echo (linux.rs)
     if !take_instance_lock() {
@@ -279,6 +275,7 @@ pub fn wire(app: &AppWindow) {
         }
         OTHER_ECHO.store(true, Ordering::Relaxed);
         app.set_rec_state("Echo is already running".into());
+        app.set_rail_bad(true);
         app.set_rail_state("Echo is already running".into());
         app.set_rail_mode("Another Echo is recording. Close it and restart this one to record here.".into());
         app.set_rec_tip("Another Echo is recording. Close it and restart this one to record here.".into());
@@ -287,10 +284,7 @@ pub fn wire(app: &AppWindow) {
             let b = fmt_len(cfg.buffer_seconds());
             app.set_rec_state(format!("Recording · last {b}").into());
             app.set_rec_on(true);
-            app.set_rail_state("Ready to clip".into());
-            app.set_rail_sub(format!("Last {b} · GPU").into());
-            app.set_rail_time(fmt_clock(cfg.buffer_seconds()).into());
-            app.set_rail_mode(format!("Your last {b} is always ready · GPU").into());
+            app.set_rail_bad(false);
             app.set_rec_tip("Your last moments are always ready · GPU".into());
         }
         recorder::log_line("native: another Echo holds the lock - recorder off in this window");
@@ -455,9 +449,14 @@ fn handle(a: &AppWindow, e: Ev) {
             crate::saveprog::apply(&mut l.saving.borrow_mut(), id, line, &folder, secs);
             saving_card(a, &l);
         },
-        Ev::Tag(name, tag) => {
+        Ev::Written(p) => {
             if let Some(l) = crate::LIB.with(|l| l.borrow().clone()) {
-                let _ = l.set_meta(&name, vec![tag], String::new());
+                // saves go one after the other: it's the oldest card's
+                if let Some(ph) = l.saving.borrow_mut().iter_mut().find(|s| s.path.is_none() && !s.rec) {
+                    ph.path = Some(std::path::PathBuf::from(&p));
+                    ph.at = Instant::now();
+                }
+                crate::bgwork::add_now(a, &l, std::path::PathBuf::from(p));
             }
         }
         Ev::Saved(id, r) => {
@@ -486,7 +485,9 @@ fn handle(a: &AppWindow, e: Ev) {
                     if !crate::hdr_home::quiet_saved() {
                         crate::toast(a, "Clip saved");
                     }
-                    let _ = p; // the library picks the new file up within 3 s (disk sync)
+                    if let Some(l) = crate::LIB.with(|l| l.borrow().clone()) {
+                        crate::bgwork::add_now(a, &l, std::path::PathBuf::from(p));
+                    }
                     crate::lib_set::storage_after_save(a); // the Storage limit made room / is close
                     #[cfg(target_os = "linux")]
                     crate::linux::clip_saved(a); // one-time KDE Do Not Disturb tip
@@ -753,43 +754,23 @@ fn draw_status(a: &AppWindow) {
     // 29 Nov 2026: a short state, the line under it, and the buffer as m:ss that is
     // the theme colour while it records
     let starting = r.mode.lock().map_or(true, |m| m.is_empty()) && err.is_empty();
-    a.set_rail_state(match paused.as_str() {
-        "privacy" | "idle" | "game" | "window" => "Paused".to_string(),
-        "nogame" => "Waiting for a game".to_string(),
-        _ if on => "Ready to clip".to_string(),
-        _ if starting => "Starting…".to_string(),
-        _ => "Recorder stopped".to_string(),
-    }.into());
-    a.set_rail_sub(match paused.as_str() {
-        "privacy" => "Privacy mode".to_string(),
-        "idle" => "You're idle".to_string(),
-        "game" => "This game isn't recorded".to_string(),
-        "window" => "The game is minimised".to_string(),
-        // the hover box says what starts it
-        "nogame" => String::new(),
-        _ if on => format!("Last {} · {}", fmt_len(cfg.buffer_seconds()), match mode.as_str() { "gpu" => "GPU", recorder::SOFTWARE_MODE => "CPU 720p", _ => "CPU" }),
-        _ if starting || error_only => String::new(),
-        _ => "Settings → Help → Restart recorder".to_string(),
-    }.into());
-    a.set_rail_time(if on && paused.is_empty() { fmt_clock(cfg.buffer_seconds()) } else { "–:––".to_string() }.into());
-    a.set_rail_mode(if !paused.is_empty() {
-        pause_tip.to_string()
-    } else if error_only {
-        err.clone()
-    } else if on {
-        format!("Your last {} is always ready · {}", fmt_len(cfg.buffer_seconds()),
-            match mode.as_str() { "gpu" => "GPU", recorder::SOFTWARE_MODE if cfg!(target_os = "linux") => "processor only", recorder::SOFTWARE_MODE => "processor only - update your graphics drivers", _ => "CPU fallback" })
-    } else if !err.is_empty() {
-        format!("{err} - double-click the status to try again")
-    } else {
-        "Settings → Help → Restart recorder".to_string()
-    }.into());
-    // 4 Dec 2026: a full drive stops the recorder without a word - the card says it while there's too little room
+    // the card at the bottom left is quiet while all is well: only what is wrong stands there
+    a.set_rail_bad(!on && paused.is_empty() && !starting);
+    if !on {
+        a.set_rail_state("Recorder stopped".into());
+        a.set_rail_mode(if error_only {
+            err.clone()
+        } else if !err.is_empty() {
+            format!("{err} - double-click the status to try again")
+        } else {
+            "Settings → Help → Restart recorder".to_string()
+        }.into());
+    }    // 4 Dec 2026: a full drive stops the recorder without a word - the card says it while there's too little room
     let disk = crate::diskwatch::current();
     if !disk.is_empty() && paused.is_empty() {
         a.set_rec_state("Drive almost full".into());
         a.set_rail_state("Drive almost full".into());
-        a.set_rail_sub(crate::diskwatch::headline(&disk).into());
+        a.set_rail_bad(true);
         a.set_rail_mode(disk.clone().into());
         a.set_rec_tip(disk.into());
     }
@@ -992,10 +973,6 @@ pub fn toast(title: &str, sub: &str, ok: bool) {
     crate::popup::show(title, sub, ok, "");
 }
 
-/// Start and end of the last clip saved with a key or button.
-static OWN: Mutex<(f64, f64)> = Mutex::new((0.0, 0.0));
-pub fn own_clip() -> (f64, f64) { *OWN.lock().unwrap_or_else(|e| e.into_inner()) }
-pub fn buffer_secs() -> f64 { rec_for_recording().map_or(60.0, |r| r.settings().buffer_seconds() as f64) }
 
 pub fn do_save(seconds: Option<u32>) -> Result<String, String> {
     let Some(rec) = rec_for_recording() else { return Err("The recorder isn't running".into()) };
@@ -1017,12 +994,10 @@ pub fn do_save(seconds: Option<u32>) -> Result<String, String> {
         Ok(p) => {
             let dur = rec.thumb(p).map(|t| t.duration).unwrap_or(secs as f64);
             let start = pressed - dur;
-            *OWN.lock().unwrap_or_else(|e| e.into_inner()) = (start, pressed);
             let marks: Vec<Bookmark> = MARKS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|b| b.t >= start && b.t <= pressed).map(|b| Bookmark { t: ((b.t - start) * 100.0).round() / 100.0, k: b.k.clone(), l: b.l.clone() }).collect();
             if !marks.is_empty() {
                 rec.write_marks(p, &marks);
             }
-            crate::deaths::write(p, start, pressed);
             crate::keys::write(p, start, pressed);
             let name = std::path::Path::new(p).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
             let (game, icon) = recorder::toast_game(&name);
@@ -1053,68 +1028,6 @@ pub fn do_save(seconds: Option<u32>) -> Result<String, String> {
     }
     push(Ev::Saved(Some(id), r.clone()));
     r
-}
-
-/// Nothing is recorded: no clip can be made of this moment. A running Record gets the moment as a bookmark too.
-fn auto_ready(rec: &Recorder, marks: &[Bookmark]) -> bool {
-    for b in marks { let _ = rec.session_mark(b); }
-    rec.pause_reason().is_empty() && rec.is_recording()
-}
-
-/// Auto-clips, "Only mark it": markers on the next clip or recording. Each mark carries its event kind and label.
-pub fn auto_mark(label: &str, marks: &[Bookmark], popup: bool) {
-    let Some(rec) = rec_for_recording() else { return };
-    // "Marked" only when a marker was set (bug hunt 2 A4)
-    if !auto_ready(rec, marks) { return recorder::log_line(&format!("auto-clips: {label}: not marked - nothing is being recorded")); }
-    add_marks(rec, marks);
-    recorder::play_sound(Sound::Auto, &rec.settings(), false);
-    if popup { toast("Marked", label, true); }
-}
-
-fn add_marks(rec: &Recorder, marks: &[Bookmark]) {
-    let keep = rec.settings().buffer_seconds() as f64 + 30.0;
-    let now = now_secs();
-    let mut m = MARKS.lock().unwrap_or_else(|e| e.into_inner());
-    m.retain(|b| now - b.t < keep);
-    m.extend_from_slice(marks);
-    m.sort_by(|a, b| a.t.total_cmp(&b.t));
-}
-
-/// Auto-clips: the moment becomes a clip of its own. The buffer stays as it is, "Start fresh after each clip" too: the
-/// player's own key must still have everything. true = a clip was saved (only those count toward the per-game limit
-/// and the pause - bug hunt 2 A4: moments while nothing was recorded used them up, then "20 saved" with none saved)
-pub fn auto_save(mo: &crate::autoclip::Moment, before: f64, tag: bool, popup: bool) -> bool {
-    let Some(rec) = rec_for_recording() else { return false };
-    let bms = mo.bookmarks();
-    if !auto_ready(rec, &bms) { recorder::log_line(&format!("auto-clips: {}: not saved - nothing is being recorded", mo.label)); return false; }
-    let cfg = rec.settings();
-    add_marks(rec, &bms);
-    let pressed = now_secs();
-    let secs = mo.seconds(pressed, before, cfg.buffer_seconds());
-    let id = SAVE_ID.fetch_add(1, Ordering::Relaxed);
-    push(Ev::Saving(id, secs, rec.save_target(secs)));
-    let r = rec.save(Some(secs));
-    match &r {
-        Ok(p) => {
-            let dur = rec.thumb(p).map(|t| t.duration).unwrap_or(secs as f64);
-            let start = pressed - dur;
-            let marks: Vec<Bookmark> = bms.iter().filter(|b| b.t >= start && b.t <= pressed).map(|b| Bookmark { t: ((b.t - start) * 100.0).round() / 100.0, k: b.k.clone(), l: b.l.clone() }).collect();
-            if !marks.is_empty() { rec.write_marks(p, &marks); }
-            crate::deaths::write(p, start, pressed);
-            crate::keys::write(p, start, pressed);
-            let name = std::path::Path::new(p).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-            let (game, icon) = recorder::toast_game(&name);
-            if tag { push(Ev::Tag(name, mo.label.clone())); }
-            recorder::play_sound(Sound::Auto, &cfg, false);
-            if popup { crate::popup::show("Auto-clip saved", &match game { Some(g) => format!("{} · {g}", mo.label), None => mo.label.clone() }, true, &icon); }
-            crate::discord::CLIPS.fetch_add(1, Ordering::Relaxed);
-            crate::gamecheck::clip_saved(&cfg.cloud_upload);
-        }
-        Err(e) => recorder::log_line(&format!("auto-clips: {}: not saved: {e}", mo.label)),
-    }
-    let ok = r.is_ok();
-    push(Ev::Saved(Some(id), r));
-    ok
 }
 
 pub fn do_screenshot() -> Result<String, String> {
@@ -1625,7 +1538,6 @@ fn watch_loop() {
 /// Echo's other background loops: cloud sync (5 min / soon after a save), cleanup of old clips (6 h), shrink old
 /// clips while idle (10 min, off by default).
 fn background_loops() {
-    crate::autoclip::init();
     std::thread::spawn(|| {
         let mut last = Instant::now();
         loop {
@@ -1695,8 +1607,6 @@ pub fn settings_hook(a: &AppWindow) {
     use slint::{ModelRc, VecModel};
     a.set_hotkeys(ModelRc::new(VecModel::from(crate::hotkey_pills(crate::library::echo_settings().as_ref()))));
     crate::copy::fill_menu(a);
-    // the setup's Auto-clips step says what a game still needs, about two seconds after it was switched on
-    if a.global::<crate::Su>().get_open() { crate::setup::redraw(); }
 }
 /// Hiding into the tray: an open clip is closed first (mpv lets go, memory goes down); the editor stays as it is.
 pub fn hide_hook(a: &AppWindow) {

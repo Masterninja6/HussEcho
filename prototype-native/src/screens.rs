@@ -134,13 +134,14 @@ fn show(a: &AppWindow, st: &Store) {
     HERE.with(|h| {
         let here = h.borrow();
         let (main, all, m0) = (main_id(&here, &off), qualities(st), main_quality(st));
-        let rows: Vec<MonSet> = here.iter().map(|m| {
+        // only the ones that are recorded; `at` = its place among all of them
+        let rows: Vec<MonSet> = here.iter().enumerate().filter(|(_, m)| !off.contains(&m.id)).map(|(at, m)| {
             let q = if m.id == main { MonQuality::default() } else { all.get(&m.id).cloned().unwrap_or_default() };
             MonSet {
+                at: at as i32,
                 num: m.number.to_string().into(),
                 model: m.model.clone().into(),
                 main: m.id == main,
-                on: !off.contains(&m.id),
                 res: res_name(if q.resolution.is_empty() { &m0.resolution } else { &q.resolution }).into(),
                 fps: format!("{} FPS", if q.fps == 0 { m0.fps } else { q.fps }).into(),
                 mbps: format!("{} Mbps", if q.mbps == 0 { m0.mbps } else { q.mbps }).into(),

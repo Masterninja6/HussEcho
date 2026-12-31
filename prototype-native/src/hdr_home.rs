@@ -159,7 +159,7 @@ const MILESTONES: [usize; 8] = [10, 50, 100, 250, 500, 1000, 2500, 5000];
 
 thread_local! {
     static START: Cell<Option<Instant>> = const { Cell::new(None) };
-    /// (clips, today, setting on) the last time charm() looked - it only works when one of them changes
+    /// (clips, today, the bar on) the last time charm() looked - it only works when one of them changes
     static CHARM_KEY: RefCell<(usize, String, bool)> = RefCell::new((usize::MAX, String::new(), true));
     static OTD_IDX: Cell<Option<usize>> = const { Cell::new(None) };
 }
@@ -168,10 +168,33 @@ fn today_key() -> String {
     chrono::Local::now().date_naive().to_string()
 }
 
+fn day_on() -> bool {
+    crate::library::echo_settings().and_then(|s| s.get("on_this_day").and_then(|v| v.as_bool())) != Some(false)
+}
+
+/// the clips from today's date in earlier years, favourites first (Home's row)
+pub fn this_day(lib: &LibModel) -> Vec<usize> {
+    if !day_on() {
+        return vec![];
+    }
+    let (now, favs) = (chrono::Local::now(), lib.favs.borrow());
+    let mut hit: Vec<(bool, u64, usize)> = (0..lib.len())
+        .map(|i| (i, lib.clip(i)))
+        .filter(|(_, c)| {
+            let d: chrono::DateTime<chrono::Local> = c.mtime.into();
+            !c.gone.get() && d.month() == now.month() && d.day() == now.day() && d.year() < now.year()
+        })
+        .map(|(i, c)| (favs.contains(&c.name), c.size, i))
+        .collect();
+    hit.sort_by(|a, b| b.cmp(a));
+    hit.into_iter().map(|h| h.2).collect()
+}
+
 /// after the library list changed (main.rs home_fill)
 pub fn charm(a: &AppWindow, lib: &LibModel) {
     let n_all = lib.len();
-    let on = crate::library::echo_settings().and_then(|s| s.get("on_this_day").and_then(|v| v.as_bool())) != Some(false);
+    // Home has a row for it: the bar over the library is for an Echo without Home
+    let on = day_on() && !crate::home_inbox::on();
     let today = today_key();
     let key = (lib.all().len(), today.clone(), on);
     if CHARM_KEY.with(|k| *k.borrow() == key) {
@@ -271,6 +294,7 @@ pub fn rec_label(a: &AppWindow, secs: Option<u64>) {
     if busy() {
         return;
     }
+    a.global::<crate::Rcd>().set_time(secs.map(|s| format!("{}:{:02}", s / 60, s % 60)).unwrap_or_default().into());
     match secs {
         Some(s) => a.set_rec_long(format!("Stop · {}:{:02}", s / 60, s % 60).into()),
         // started with the key: the button says so too, since a click now calls it off
@@ -441,18 +465,6 @@ pub fn screen_hz(a: &AppWindow) -> f64 {
     a.window().with_winit_window(|w| w.current_monitor().and_then(|m| m.refresh_rate_millihertz())).flatten().map_or(0.0, |m| m as f64 / 1000.0)
 }
 
-/// Echo hasn't been in front for a minute: Home lets its paused clip go then (home_play.rs)
-pub fn long_behind(a: &AppWindow) -> bool {
-    thread_local!(static SINCE: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) });
-    if in_front(a) {
-        SINCE.set(None);
-        return false;
-    }
-    let t = SINCE.get().unwrap_or_else(std::time::Instant::now);
-    SINCE.set(Some(t));
-    t.elapsed() > std::time::Duration::from_secs(60)
-}
-
 /// what the stall watch (uistall.rs) asks the window on every tick: None = the window is gone, else whether it's in
 /// front and which page it shows
 pub fn stall_probe(a: &AppWindow) -> impl Fn() -> Option<(bool, String)> + 'static {
@@ -466,52 +478,9 @@ pub fn stall_probe(a: &AppWindow) -> impl Fn() -> Option<(bool, String)> + 'stat
     }
 }
 
-/// The moment Home shows of a clip: its still and the paused video wait on the same picture, the first one (0:00, since
-/// 12 Nov 2026). Until 23 Dec 2026 the still was taken half a second in while the video rested at 0:00, so the picture jumped
-/// when the video was ready. A clip that starts black shows black in both.
-pub const HOME_AT: f64 = 0.0;
-
 /// mpv's option for a clip that doesn't start at the beginning; under half a second it plays from the start
 pub fn start_opt(at: f64) -> Option<String> {
     (at > 0.5).then(|| format!("start={at:.3}"))
-}
-
-thread_local! {
-    /// the newest home_still_later; a newer one (or home_still_cancel) makes an older timer do nothing
-    static STILL_GEN: Cell<u32> = const { Cell::new(0) };
-}
-
-/// Home's paused clip goes into mpv a moment after Home opened instead of at once (7 Dec 2026). Loading a file holds
-/// the window while mpv sets up the decoder and draws the first frame - measured ~100-190 ms with hardware decoding on
-/// an RX 9070 XT (none with software decoding; ⚠ NVIDIA / Intel not measured) - and in the same instant as the click
-/// that was a hitch on every Settings -> Home. A later moment helps on any PC: nothing moves then, and Home shows the
-/// clip's sharp still meanwhile (play() set it), so the picture doesn't change. Playing it (or any clip) first cancels.
-pub fn home_still_later(a: &AppWindow, p: &Rc<RefCell<crate::Player>>, path: std::path::PathBuf, at: f64) {
-    p.borrow_mut().pending = None;
-    let g = STILL_GEN.with(|x| {
-        x.set(x.get().wrapping_add(1));
-        x.get()
-    });
-    let (w, p) = (a.as_weak(), p.clone());
-    slint::Timer::single_shot(Duration::from_millis(350), move || {
-        let Some(a) = w.upgrade() else { return };
-        if STILL_GEN.with(|x| x.get()) != g || a.get_view() != "home" || a.global::<crate::Play>().get_inline_active() {
-            return;
-        }
-        let mut pb = p.borrow_mut();
-        if !pb.open || pb.pending.is_some() {
-            return; // closed, or another clip on its way meanwhile
-        }
-        pb.pending = Some((path, at));
-        pb.start_paused = true;
-        drop(pb);
-        a.window().request_redraw();
-    });
-}
-
-/// a clip is played for real: a waiting home_still_later does nothing
-pub fn home_still_cancel() {
-    STILL_GEN.with(|x| x.set(x.get().wrapping_add(1)));
 }
 
 #[cfg(test)]
@@ -526,10 +495,7 @@ mod tests {
         assert_eq!(first_key(Some(&serde_json::json!([{ "keys": "" }]))), None);
     }
     #[test]
-    fn homes_still_and_its_waiting_video_are_the_same_picture() {
-        // the still is taken at HOME_AT with ffmpeg; the video must really wait there, also when it plays from the start
-        let video = start_opt(HOME_AT).map_or(0.0, |s| s.trim_start_matches("start=").parse().unwrap());
-        assert_eq!(video, HOME_AT);
+    fn a_start_right_at_the_beginning_is_no_start() {
         assert_eq!(start_opt(12.5).as_deref(), Some("start=12.500"));
         assert_eq!(start_opt(0.2), None);
     }

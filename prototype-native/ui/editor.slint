@@ -7,6 +7,7 @@ import { Mark, MarkBadge } from "marks.slint"; // auto-clip marks: icon + colour
 import { Play } from "player.slint";
 import { Over, OverStill } from "over.slint"; // menus over the video, clicks that go on
 import { Tr } from "i18n.slint"; // app languages (src/i18n.rs)
+import { CapListen } from "settings.slint";
 import { ESlider, SwitchRow, Val, AddList, KeyList, KeysFoot, MuteBtn } from "edpanel.slint"; // the side panel's own parts
 import { EdClips, ClipPanel } from "ed_clips.slint"; // Media: your clips + "From a file…" in the side panel (src/lib_cards.rs)
 import { EdgeLight } from "edgelight.slint"; // the soft light on a menu's top edge
@@ -659,6 +660,9 @@ component CapPanel inherits VerticalLayout {
         Btn { text: Tr.t("Remove all"); small: true; danger: true; horizontal-stretch: 1; clicked => { Ed.act("cap-clear"); } }
     }
     Btn { text: Tr.t("Save captions as text (.txt)"); small: true; tip: Tr.t("A .txt file with every caption and its time, next to the clip"); clicked => { Ed.act("cap-txt"); } }
+    Rectangle { height: 1phx; background: T.line; }
+    CapListen { }
+    Btn { text: Tr.t(Ed.listening ? "Listening…" : "Listen again"); small: true; enabled: !Ed.listening; tip: Tr.t("Writes all captions new. Undo brings the old ones back."); clicked => { Ed.act("cap"); } }
 }
 
 // "Any colour" (Echo's <input type=color>): a saturation / brightness square, a hue bar and the hex code

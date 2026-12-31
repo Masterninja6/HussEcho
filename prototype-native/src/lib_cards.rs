@@ -502,6 +502,26 @@ fn snap_hook(app: &AppWindow) {
                 let one = move |win: &slint::Window| [E::PointerMoved { position }, E::PointerPressed { position, button: B::Left }, E::PointerReleased { position, button: B::Left }].into_iter().for_each(|e| win.dispatch_event(e));
                 one(win);
                 slint::Timer::single_shot(Duration::from_millis(*ms as u64), move || w2.upgrade().iter().for_each(|a| one(a.window())));
+            } else if let ("press", [x, y, ms]) = (verb, &v[..]) {
+                // 30 Dec 2026: "press x y ms" = the left button held for ms
+                use slint::platform::{PointerEventButton as B, WindowEvent as E};
+                let (position, w2) = (slint::LogicalPosition::new(*x, *y), w.clone());
+                win.dispatch_event(E::PointerMoved { position });
+                win.dispatch_event(E::PointerPressed { position, button: B::Left });
+                slint::Timer::single_shot(Duration::from_millis(*ms as u64), move || w2.upgrade().iter().for_each(|a| a.window().dispatch_event(E::PointerReleased { position, button: B::Left })));
+            } else if let ("holdspace", [ms]) = (verb, &v[..]) {
+                // "holdspace ms" = the space bar held for ms, with Windows' repeats
+                use slint::platform::WindowEvent as E;
+                win.dispatch_event(E::KeyPressed { text: " ".into() });
+                for i in 0..((*ms as u64).saturating_sub(250) / 33) {
+                    let w2 = w.clone();
+                    slint::Timer::single_shot(Duration::from_millis(250 + i * 33), move || w2.upgrade().iter().for_each(|a| a.window().dispatch_event(E::KeyPressRepeated { text: " ".into() })));
+                }
+                let w2 = w.clone();
+                slint::Timer::single_shot(Duration::from_millis(*ms as u64), move || w2.upgrade().iter().for_each(|a| a.window().dispatch_event(E::KeyReleased { text: " ".into() })));
+            } else if let ("mpv", Some(file)) = (verb, m.split_whitespace().nth(1)) {
+                // "mpv a.png" = the video's own window with what mpv writes on it
+                crate::pl_mons::test_shot(&dir.join(file));
             } else if let ("step", Some(k)) = (verb, m.split_whitespace().nth(1)) {
                 // "step back" / "step forward" = the mouse's side buttons
                 crate::focus::step(&a, k == "back");
@@ -770,6 +790,9 @@ pub fn after_editor_open(a: &AppWindow) {
 
 /// edui.rs: the editor closed
 pub fn editor_closed(a: &AppWindow) {
+    // the edit that was kept, or is gone now
+    crate::home_inbox::again();
+    ed_home::again(a);
     close_clips(a);
     CLIP_PICS.with(|p| p.borrow_mut().clear());
     crate::ed_library::forget();
@@ -923,6 +946,7 @@ pub mod ed_home {
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
     use std::rc::Rc;
+    use std::time::Instant;
 
     /// how wide a card's picture is kept (a card is about 240 to 400 wide)
     const PIC: u32 = 480;
@@ -1040,13 +1064,18 @@ pub mod ed_home {
         g.set_more(rows.len() > SHOWN);
         rows.truncate(SHOWN);
         let (mut edits, mut cuts) = (vec![], HashMap::new());
+        // the ones left open first, then the exported ones
+        for (c, pj, _) in crate::drafts::list(&lib).into_iter().filter(|(c, _, _)| here.iter().any(|h| h.path == c.path)).take(EDITS) {
+            cuts.insert(c.path.clone(), crate::ed_library::cuts(&pj));
+            edits.push(c);
+        }
         for c in crate::ed_library::all_for(here, None, "").into_iter().filter(|c| c.edited) {
+            if edits.len() >= EDITS || edits.iter().any(|e| e.path == c.path) {
+                continue;
+            }
             if let Some(pj) = crate::edui::find_project(&c.path) {
                 cuts.insert(c.path.clone(), crate::ed_library::cuts(&pj));
                 edits.push(c);
-            }
-            if edits.len() == EDITS {
-                break;
             }
         }
         PAGE.with(|p| {
@@ -1242,15 +1271,26 @@ pub mod ed_home {
             }
         });
         let w = app.as_weak();
+        let last = Cell::new(None::<(i32, Instant)>);
         g.on_pick(move |i| {
+            // the second click of a double-click opens the editor with the clip in it, whatever the first one did to it
+            let twice = last.take().is_some_and(|(n, t)| n == i && t.elapsed().as_millis() < 450);
+            if !twice {
+                last.set(Some((i, Instant::now())));
+            }
             PAGE.with(|p| {
                 let p = &mut *p.borrow_mut();
                 if let Some(c) = p.rows.get(i.max(0) as usize) {
-                    crate::ed_library::toggle(&mut p.picks, &c.path);
+                    if !(twice && p.picks.contains(&c.path)) {
+                        crate::ed_library::toggle(&mut p.picks, &c.path);
+                    }
                 }
             });
             if let Some(a) = w.upgrade() {
                 marks(&a);
+                if twice {
+                    start(&a);
+                }
             }
         });
         g.on_go_on(|i| {

@@ -120,6 +120,43 @@ thread_local! {
 
 /// every 3 s, clips deleted / added outside Echo (file manager) leave / join the library. The clips tree walk
 /// and Echo's cloud.json run on a worker; the library follows on the UI thread.
+/// A clip Echo just wrote: straight into the library. It came with the next look at the folder before, up to 15 s later behind a game, and only
+/// once the file was 3 s old (Huss waited half a minute for a clip, 30 Dec 2026).
+pub fn add_now(a: &AppWindow, lib: &std::rc::Rc<crate::library::LibModel>, clip: PathBuf) {
+    if lib.loading() || lib.known_paths().contains(&clip) {
+        return;
+    }
+    let Some(root) = lib.thumbs_dir.parent().map(Path::to_path_buf).filter(|r| clip.starts_with(r)) else { return };
+    let (w, lib) = (a.as_weak(), lib.clone());
+    crate::lib_net::bg(
+        move || crate::library::clip_from(&clip, &root),
+        move |c| {
+            let (Some(a), Some(c)) = (w.upgrade(), c) else { return };
+            if lib.known_paths().contains(&c.path) {
+                return;
+            }
+            lib.add(c);
+            took(&a, &lib);
+        },
+    );
+}
+
+/// the library has other clips now: every view follows
+fn took(a: &AppWindow, lib: &std::rc::Rc<crate::library::LibModel>) {
+    lib.saving_expire();
+    lib.refresh();
+    crate::home_fill(a, lib);
+    // only in the library - pick_filter switches the view, it pulled Home / Settings away
+    if a.get_view() == "library" {
+        a.invoke_pick_filter(a.get_filter());
+    }
+    crate::UI_SYNC.with(|f| {
+        if let Some(f) = f.borrow().as_ref() {
+            f(true)
+        }
+    });
+}
+
 pub fn disk_tick(a: &AppWindow, lib: &std::rc::Rc<crate::library::LibModel>, root: &Path) {
     if lib.loading() || SYNC_BUSY.with(|b| b.replace(true)) {
         return;
@@ -136,17 +173,7 @@ pub fn disk_tick(a: &AppWindow, lib: &std::rc::Rc<crate::library::LibModel>, roo
             if !lib.sync_apply(&root, scan) {
                 return;
             }
-            lib.refresh();
-            crate::home_fill(&a, &lib);
-            // only in the library - pick_filter switches the view, it pulled Home / Settings away
-            if a.get_view() == "library" {
-                a.invoke_pick_filter(a.get_filter());
-            }
-            crate::UI_SYNC.with(|f| {
-                if let Some(f) = f.borrow().as_ref() {
-                    f(true)
-                }
-            });
+            took(&a, &lib);
             // the open clip was deleted: close the player (not while editing - the editor keeps its copy in memory)
             if a.get_player_open() && !a.global::<Ed>().get_open() && crate::cloud_live::open_clip().is_some_and(|i| i < lib.len() && lib.clip(i).gone.get()) {
                 let w2 = a.as_weak();

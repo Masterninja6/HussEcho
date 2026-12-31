@@ -15,17 +15,19 @@ export global Mons {
     in-out property <float> used-h;     // what the map takes of it
     in-out property <string> copy-size; // what a copy of the picked monitors takes ("" = one picture)
     in-out property <bool> copy-about;  // the most it can take: they are made into one picture
-    callback pick(int, bool);           // monitor (-1 = all), with the others
+    in-out property <string> gap-title; // the picked monitors have no picture here: what it says over the black ("" = they have)
+    in-out property <string> gap-sub;
+    callback pick(int);                 // monitor in or out (-1 = all of them)
     callback save();
     callback copy();
 }
 
 export component MonTile inherits Rectangle {
     in property <MonBox> b;
-    in property <bool> tick-only;       // the whole box is the tick (recording menu)
-    callback picked(bool);
+    in property <bool> tick;            // it has a tick in its corner (recording menu); the whole box is the button either way
+    callback picked;
     callback renumber();
-    property <bool> lit: ta.has-hover || tk.has-hover;
+    property <bool> lit: ta.has-hover;
     clip: true;
     border-radius: 6px;
     border-width: root.b.on ? 2px : 1px;
@@ -49,7 +51,7 @@ export component MonTile inherits Rectangle {
     }
     ta := TouchArea {
         mouse-cursor: pointer;
-        clicked => { root.picked(root.tick-only); }
+        clicked => { root.picked(); }
         pointer-event(e) => { if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) { root.renumber(); } }
     }
     property <bool> pic: root.b.pic.width > 0;
@@ -74,15 +76,14 @@ export component MonTile inherits Rectangle {
             overflow: elide;
         }
     }
-    // the tick: this one together with the others
-    Rectangle {
+    if root.tick: Rectangle {
         x: root.width - 22px;
         y: 4px;
         width: 18px;
         height: 18px;
         border-radius: 5px;
         border-width: 1px;
-        border-color: root.b.on ? T.accent : root.pic ? #ffffffb0 : T.text.with-alpha(tk.has-hover ? 0.7 : 0.4);
+        border-color: root.b.on ? T.accent : root.pic ? #ffffffb0 : T.text.with-alpha(root.lit ? 0.7 : 0.4);
         background: root.b.on ? T.accent : root.pic ? #00000080 : T.panel.with-alpha(0.7);
         if root.b.on: Path {
             x: 4px;
@@ -96,21 +97,13 @@ export component MonTile inherits Rectangle {
             stroke-width: 1.8px;
         }
     }
-    tk := TouchArea {
-        x: root.width - 28px;
-        y: 0;
-        width: 28px;
-        height: 26px;
-        mouse-cursor: pointer;
-        clicked => { root.picked(true); }
-    }
 }
 
 export component MonMap inherits Rectangle {
     in property <[MonBox]> boxes;
     in property <float> used-h;
-    in property <bool> tick-only;
-    callback picked(int, bool);
+    in property <bool> tick;
+    callback picked(int);
     callback renumber(int);
     property <length> k: root.width / Mons.map-w;
     height: root.used-h * root.k;
@@ -120,8 +113,8 @@ export component MonMap inherits Rectangle {
         width: max(10px, b.w * root.k - 3px);
         height: max(10px, b.h * root.k - 3px);
         b: b;
-        tick-only: root.tick-only;
-        picked(add) => { root.picked(i, add); }
+        tick: root.tick;
+        picked => { root.picked(i); }
         renumber => { root.renumber(i); }
     }
 }
@@ -129,7 +122,7 @@ export component MonMap inherits Rectangle {
 component AllBtn inherits Rectangle {
     width: t.preferred-width;
     height: 20px;
-    ta := TouchArea { mouse-cursor: pointer; clicked => { Mons.pick(-1, true); } }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { Mons.pick(-1); } }
     t := Text { text: Tr.t("Show all"); font-size: T.fs-s; font-weight: 600 + T.fw; color: ta.has-hover ? T.text : T.accent2; vertical-alignment: center; }
 }
 
@@ -144,10 +137,10 @@ export component MonView inherits VerticalLayout {
         Text { text: Tr.t("Monitors"); font-size: T.fs-s; font-weight: 600 + T.fw; color: T.text; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
         if !Mons.all: AllBtn { }
     }
-    MonMap { boxes: Mons.boxes; used-h: Mons.used-h; picked(i, add) => { Mons.pick(i, add); } }
+    MonMap { boxes: Mons.boxes; used-h: Mons.used-h; picked(i) => { Mons.pick(i); } }
     if root.buttons && Mons.changed: HorizontalLayout {
         spacing: 6px;
-        alignment: end;
+        alignment: center;
         Btn { small: true; primary: true; enabled: !root.busy; text: Tr.t("Save"); tip: Tr.t("Keep only this view in the clip"); clicked => { Mons.save(); } }
         Btn { small: true; enabled: !root.busy; text: Tr.t(root.busy ? "Saving…" : "Save copy"); tip: Tr.t("This view as a new clip, this one stays as it is"); clicked => { Mons.copy(); } }
     }

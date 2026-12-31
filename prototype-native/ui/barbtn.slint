@@ -1,6 +1,5 @@
-// The top bar's Record and Save clip: outlined, 36 px. The dot / icon sits in a 16 px box so both words start at the same
-// place. Record: a thin edge on a soft fill, red edge and words while it records. Save clip: a very dark tint of the theme's
-// colour with white words and a quiet edge.
+// Record and Save clip, 36 px. The dot / icon sits in a 16 px box so both words start at the same place. Record: a thin edge on a soft
+// fill, red edge and words while it records. Save clip: filled with the buttons' colour like every button.
 import { T, Ic, Icon, TipArea } from "theme.slint";
 
 // Record's sign: a red dot that gives under the mouse, sends one ring out when a recording is started, becomes a small
@@ -56,15 +55,12 @@ export component BarBtn inherits Rectangle {
     property <color> red-text: T.bad.mix(T.text, 0.7);
     height: 36px;
     border-radius: T.r-m;
-    border-width: 1phx;
-    border-color: root.save ? T.accent.with-alpha(root.hov ? 0.5 : 0.3)
-        : root.on ? T.bad.with-alpha(0.55) : T.text.with-alpha(root.hov ? 0.28 : 0.14);
-    // Save clip: one quiet tint of the theme's colour (22 Dec 2026; the gradient and the violet words were louder than
-    // anything else in the bar). Record: a soft fill so it isn't an empty box.
-    background: root.save ? T.accent.with-alpha(root.hov ? 0.18 : 0.11)
+    border-width: root.save ? 0 : 1phx;
+    border-color: root.on ? T.bad.with-alpha(0.55) : T.text.with-alpha(root.hov ? 0.28 : 0.14);
+    background: root.save ? (root.hov ? T.btn.mix(T.on-btn, 0.86) : T.btn)
         : root.on ? T.bad.with-alpha(0.1) : T.text.with-alpha(root.hov ? 0.08 : 0.05);
     animate border-color, background { duration: T.fade; enabled: T.motion && !T.rgb-live; }
-    property <color> fg: root.on ? root.red-text : T.text;
+    property <color> fg: root.save ? T.on-btn : root.on ? root.red-text : T.text;
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => {

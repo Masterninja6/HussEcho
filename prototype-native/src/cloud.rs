@@ -369,7 +369,7 @@ pub fn menu(a: &AppWindow, idx: usize, only_link: bool) {
                 warn = Some(item("Delete from the cloud", "delete", "warn"));
             } else if l.backed_up(idx) {
                 let mut free = item("Free up space on this PC", "free", "");
-                free.right = crate::library::fmt_size(c.size).into();
+                free.right = crate::library::fmt_size_cloud(c.size).into();
                 items.push(free);
                 warn = Some(item("Delete from the cloud", "delete", "warn"));
             } else {
@@ -541,7 +541,7 @@ fn menu_pick(a: &AppWindow, v: &str) {
             // itself (an AV1 clip's H.264 copy / Echo Cloud's smaller copy); the same file stays one click
             crate::lib_net::bg(move || r2.cloud_copy_info(&p2), move |(kind, cloud, local)| {
                 let Some(a) = w.upgrade() else { return };
-                let fsz = crate::library::fmt_size;
+                let fsz = crate::library::fmt_size_cloud;
                 let go = move |a: &AppWindow| free_local(a, r, rel, path);
                 match kind {
                     "h264" => crate::confirm_box(&a, "Free up space on this PC?",
@@ -691,18 +691,6 @@ pub fn card_needs_local(a: &AppWindow, row: i32, what: &str) -> bool {
     })
 }
 
-/// Home's Copy for Discord / ▾ on a cloud-only latest clip: download first, then the same button again
-pub fn home_needs_local(a: &AppWindow, what: &str) -> bool {
-    let Some(l) = lib() else { return false };
-    let Some(idx) = l.index_at(crate::library::HOME_BASE) else { return false };
-    let what2 = what.to_string();
-    needs_local(a, idx, what, move |a, i| {
-        if lib().and_then(|l| l.index_at(crate::library::HOME_BASE)) == Some(i) {
-            a.global::<crate::HomeState>().invoke_act(what2.as_str().into());
-        }
-    })
-}
-
 /// the player's buttons (Play.act / Save copy) on a cloud-only clip: download first, then the same button again
 /// while that clip is still open (Echo's ensureLocal on pcopy / pshow / pframe / pmp3 / ptrim / pedit / pshare / pthumb)
 pub fn player_needs_local(a: &AppWindow, idx: usize, what: &str) -> bool {
@@ -764,8 +752,8 @@ fn fetch(a: &AppWindow, idx: usize, done_msg: &'static str, then: Then) {
         // 2.0.2: speed + time left ("4.2 MB/s · 12 s left"); the % until there's a fair guess
         let txt = format!(
             "{} of {} · {}",
-            crate::library::fmt_size(got),
-            crate::library::fmt_size(tot),
+            crate::library::fmt_size_cloud(got),
+            crate::library::fmt_size_cloud(tot),
             crate::notes::rate(id, got, tot).unwrap_or_else(|| format!("{:.0}%", f * 100.0))
         );
         crate::prog_set(id, None, Some(&txt), Some((f * 100.0) as f32));
@@ -837,7 +825,7 @@ pub fn plan_end_note() -> Option<(String, String)> {
         return None;
     }
     let day = |t: i64| Some(crate::badge_when::long_at(t));
-    let only = format!("{} {} ({}) only in Echo Cloud.", n, if n == 1 { "clip is" } else { "clips are" }, crate::library::fmt_size(bytes));
+    let only = format!("{} {} ({}) only in Echo Cloud.", n, if n == 1 { "clip is" } else { "clips are" }, crate::library::fmt_size_cloud(bytes));
     let me = ME.with(|m| m.borrow().clone())?;
     let now = chrono::Utc::now().timestamp();
     if let Some(d) = me["delete_at"].as_i64().filter(|t| *t > 0).and_then(day) {
@@ -1724,7 +1712,7 @@ fn space_apply(a: &AppWindow, v: &serde_json::Value, live: Option<&HashSet<Strin
     for i in 0..pl.row_count() {
         if let Some(mut p) = pl.row_data(i) {
             if p.key == "ec" {
-                p.used = if t > 0 { format!("{} of {}", crate::library::fmt_size(u), crate::library::fmt_size(t).replace(".00 ", " ")) } else { format!("{} used", crate::library::fmt_size(u)) }.into();
+                p.used = if t > 0 { format!("{} of {}", crate::library::fmt_size_cloud(u), crate::library::fmt_size_cloud(t).replace(".00 ", " ")) } else { format!("{} used", crate::library::fmt_size_cloud(u)) }.into();
                 p.frac = if t > 0 { (u as f32 / t as f32).clamp(0.0, 1.0) } else { 0.0 };
                 pl.set_row_data(i, p);
             }
@@ -1868,7 +1856,7 @@ fn space_fill(a: &AppWindow) {
             thumb: Default::default(),
             has_thumb: false,
             idx: -1,
-            size_text: crate::library::fmt_size(f["size"].as_u64().unwrap_or(0)).into(),
+            size_text: crate::library::fmt_size_cloud(f["size"].as_u64().unwrap_or(0)).into(),
             len: "".into(),
             has_icon: icon.is_some(),
             icon: icon.unwrap_or_default(),
@@ -1894,7 +1882,7 @@ fn space_cats(a: &AppWindow, files: &[serde_json::Value], live: Option<&HashSet<
             if n == 0 {
                 return None;
             }
-            let fr = crate::library::fmt_size(b);
+            let fr = crate::library::fmt_size_cloud(b);
             let (label, sub) = match (key, n == 1) {
                 ("exp", true) => ("1 share link has expired".to_string(), format!("Its copy still takes {fr}.")),
                 ("exp", false) => (format!("{n} share links have expired"), format!("Their copies still take {fr}.")),
@@ -1937,7 +1925,7 @@ fn space_download(a: &AppWindow, list: Vec<EcmRow>, done: impl FnOnce(&AppWindow
         crate::ask(
             a,
             "Not enough space on this PC",
-            &format!("Downloading these clips needs {} plus 1 GB to spare, but your clips folder's drive only has {} free. Pick fewer clips, untick \"Download cloud-only clips\" to delete them without keeping a copy, or free up space on this PC first.", crate::library::fmt_size(need), crate::library::fmt_size(free)),
+            &format!("Downloading these clips needs {} plus 1 GB to spare, but your clips folder's drive only has {} free. Pick fewer clips, untick \"Download cloud-only clips\" to delete them without keeping a copy, or free up space on this PC first.", crate::library::fmt_size_cloud(need), crate::library::fmt_size_cloud(free)),
             &[("OK", "", "primary")],
             None,
             "",
@@ -2038,7 +2026,7 @@ fn space_run(a: &AppWindow, del: bool) {
     let paths: Vec<String> = sel.iter().map(|f| f.path.to_string()).collect();
     let n_sel = sel.len();
     // Echo's long confirm: space freed, clips only in the cloud, clips on this PC, share links that stop
-    let fsz = crate::library::fmt_size;
+    let fsz = crate::library::fmt_size_cloud;
     let k = only.len();
     let mut parts = vec![format!("{} of Echo Cloud space is freed.", fsz(bytes))];
     if k > 0 {
@@ -2090,7 +2078,7 @@ fn space_run(a: &AppWindow, del: bool) {
                 let Some(a) = w.upgrade() else { return };
                 match res {
                     Ok(n) => {
-                        crate::toast(&a, format!("Deleted {n} file{} from Echo Cloud - {} freed", if n == 1 { "" } else { "s" }, crate::library::fmt_size(bytes)));
+                        crate::toast(&a, format!("Deleted {n} file{} from Echo Cloud - {} freed", if n == 1 { "" } else { "s" }, crate::library::fmt_size_cloud(bytes)));
                         space_changed();
                     }
                     Err(e) => crate::toast(&a, e),

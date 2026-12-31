@@ -1,5 +1,5 @@
 // The volume button in the player's bar: a row for each sound of the clip with its volume and a mute button (pl_tracks.rs).
-import { T, MenuIn, Btn } from "theme.slint";
+import { T, MenuIn, Btn, Icon, TipArea } from "theme.slint";
 import { ESlider, MuteBtn } from "edpanel.slint";
 import { Tr } from "i18n.slint";
 
@@ -7,6 +7,7 @@ export struct SndRow { name: string, vol: float, mute: bool }
 
 export global Snd {
     in-out property <[SndRow]> rows;
+    in-out property <bool> reading;     // the list comes in a moment: it opens then
     in-out property <string> note;      // instead of the rows: still listening, no sound, only in the cloud
     in-out property <bool> changed;
     in-out property <bool> less;        // the new mix leaves out programs without a track of their own
@@ -45,7 +46,8 @@ component SoundRow inherits VerticalLayout {
             value: root.r.vol;
             opacity: root.r.mute ? 0.45 : 1;
             horizontal-stretch: 1;
-            moved(v) => { root.now = v; }
+            // heard while it moves (30 Dec 2026: only once the mouse let go)
+            moved(v) => { root.now = v; if (v != root.r.vol) { Snd.set(root.i, v, false); } }
             commit(v) => { Snd.set(root.i, v, false); }
             reset => { Snd.set(root.i, 1, false); }
         }
@@ -81,17 +83,39 @@ export component SoundMenu inherits MenuIn {
 
 // the button in the player's bar
 export component SoundBtn inherits Rectangle {
-    in property <bool> word;    // there is room for the word, else the speaker
-    width: b.width;
+    in property <bool> word;    // a button with the word (trimming), else a plain icon like its neighbours: three faders
+    width: root.word ? b.width : 30px;
+    height: 34px;
+    function show() {
+        Snd.open();
+        if (Snd.reading) { root.want = true; } else { pop.show(); }
+    }
+    if !root.word: ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.show(); }
+        TipArea { text: Tr.t("Volume of each app"); hover: ta.has-hover; }
+        Icon {
+            x: 6px;
+            y: (parent.height - self.height) / 2;
+            width: 18px;
+            height: 18px;
+            commands: "M6 4v9 M6 17v3 M12 4v3 M12 11v9 M18 4v10 M18 18v2 M4 15a2 2 0 1 0 4 0a2 2 0 1 0 -4 0z M10 9a2 2 0 1 0 4 0a2 2 0 1 0 -4 0z M16 16a2 2 0 1 0 4 0a2 2 0 1 0 -4 0z";
+            stroke: Snd.changed ? T.accent2 : T.text.with-alpha(ta.has-hover ? 1 : 0.8);
+        }
+    }
     b := Btn {
+        visible: root.word;
         y: 3px;
         small: true;
         active: Snd.changed;
-        text: root.word ? Tr.t("Audio") : "";
-        icon: root.word ? "" : "M3.5 9.5h3l4.5-4v13l-4.5-4h-3z M15 9.2a4 4 0 0 1 0 5.6 M17.8 6.5a7.8 7.8 0 0 1 0 11";
+        text: Tr.t("Audio");
         tip: Tr.t("Volume of each app");
-        clicked => { Snd.open(); pop.show(); }
+        clicked => { root.show(); }
     }
+    // never an empty list that says "Loadingâ€¦" for a blink: it opens with its rows
+    property <bool> want;
+    property <bool> reading: Snd.reading;
+    changed reading => { if (!self.reading && root.want) { root.want = false; pop.show(); } }
     // a real popup: a plain rectangle would sit behind the video window on Windows
     pop := PopupWindow {
         x: (root.width - self.width) / 2;

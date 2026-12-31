@@ -731,6 +731,9 @@ pub static MIC_MUTED: AtomicBool = AtomicBool::new(false);
 /// set when the audio clock and the wall clock (video timestamps) split apart - sleep / hibernate, a big
 /// clock change, or a long stall. Clips would come out hours long with broken sound; the watch loop restarts the recorder.
 pub static RESTART_REC: AtomicBool = AtomicBool::new(false);
+
+/// a clip is whole and has its picture: the library takes it at once (30 Dec 2026)
+pub static WRITTEN: std::sync::OnceLock<fn(&str)> = std::sync::OnceLock::new();
 /// A Record-button recording with its own settings is running (Settings > Quality > Recording, 29 Nov 2026): start()
 /// uses settings().for_recording() and a short buffer; clips are off until it stops.
 pub static REC_MODE: AtomicBool = AtomicBool::new(false);

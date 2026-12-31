@@ -220,7 +220,7 @@ pub fn player_tick(a: &AppWindow, m: Option<&crate::mpv::Mpv>, open: Option<usiz
                 x.best = x.best.max((end / need).clamp(0.0, 1.0) as f32);
                 x.best
             }));
-            overlay(&pl, "Loading from the cloud…", &format!("{} clip · buffering", crate::library::fmt_size(c.size)), f);
+            overlay(&pl, "Loading from the cloud…", &format!("{} clip · buffering", crate::library::fmt_size_cloud(c.size)), f);
         }
         None => overlay(&pl, "Loading from the cloud…", "Starting the stream…", -1.0),
     }
@@ -333,7 +333,7 @@ fn up_tick(a: &AppWindow) {
     let name = name.strip_suffix(".mp4").or_else(|| name.strip_suffix(".MP4")).unwrap_or(name).to_string();
     let dest = if p.dest.is_empty() { "the cloud".to_string() } else { p.dest.clone() };
     let dest = dest.strip_prefix("the ").unwrap_or(&dest).to_string();
-    let fsz = crate::library::fmt_size;
+    let fsz = crate::library::fmt_size_cloud;
     let txt = format!(
         "{}{}",
         if p.count > 1 { format!("{} of {} · ", p.idx, p.count) } else { String::new() },
@@ -492,7 +492,7 @@ fn full_check(a: &AppWindow) {
         }
         crate::lib_fx::ui_set("ecfull", serde_json::json!({ "level": level, "at": now_ms() }));
         let full = level == 2;
-        let fsz = crate::library::fmt_size;
+        let fsz = crate::library::fmt_size_cloud;
         crate::ask(
             &a,
             if full { "Echo Cloud is full" } else { "Echo Cloud is almost full" },
@@ -882,7 +882,7 @@ pub fn health_lines(a: &AppWindow, r: &Recorder) -> Vec<(i32, String)> {
     // connected cloud on its own (they were added together)
     for (name, used, total, _) in crate::cloud::usages_for_sidebar(a).unwrap_or_default() {
         if total > 0 && used as f64 / total as f64 > 0.9 {
-            let fsz = crate::library::fmt_size;
+            let fsz = crate::library::fmt_size_cloud;
             out.push((1, format!("☁ {name} almost full - {} of {}", fsz(used), fsz(total))));
         }
     }

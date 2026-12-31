@@ -1,5 +1,5 @@
 //! Settings, the pages about Echo itself: Appearance, Notifications, App Settings, Help. Which pages there are: `NAV` in settings_order.rs.
-use super::order::{bx, dim, gone, Page};
+use super::order::{bx, dim, Page};
 use super::*;
 
 impl Store {
@@ -27,70 +27,101 @@ impl Store {
             key2: "bgfx_still".into(),
             label: "Background effect".into(),
             sub: "Pauses while another window is in front. Not in the player and the editor.".into(),
-            value: fx,
+            value: fx.clone(),
             on2: still,
             opts: vec![opt("", "Off"), opt("snow", "Snow"), opt("stars", "Stars"), opt("fireflies", "Fireflies"), opt("embers", "Embers"), opt("leaves", "Leaves"), opt("rain", "Rain")],
             ..Default::default()
         };
+        let (speed, amount) = crate::lib_fx::sliders();
+        // `value` is the unit written behind the number
+        let slider = |key: &str, label: &str, sub: &str, num: f32, (min, max, step): (f32, f32, f32), unit: &str| R { kind: "slider", key: key.into(), label: label.into(), sub: sub.into(), num, min, max, step, value: unit.into(), ..Default::default() };
+        let pic = self.s("look_pic");
+        let mut back = vec![R {
+            kind: "button",
+            label: "Your own picture".into(),
+            sub: pic.rsplit(['\\', '/']).next().unwrap_or_default().to_string(),
+            btn: "Choose…".into(),
+            act: "lookpic".into(),
+            btn2: if pic.is_empty() { "" } else { "Remove" }.into(),
+            act2: if pic.is_empty() { "" } else { "lookpicclear" }.into(),
+            ..Default::default()
+        }];
+        if !pic.is_empty() {
+            back.push(slider("look_dim", "Darken it", "So the words on it stay easy to read.", self.n("look_dim") as f32, (0.0, 90.0, 5.0), " %"));
+        }
+        let (moving, any) = (!still && !fx.is_empty(), !fx.is_empty());
+        back.push(effect);
+        if moving {
+            back.push(slider("bgfx_speed", "Speed", "", speed, (20.0, 300.0, 10.0), " %"));
+        }
+        if any {
+            back.push(slider("bgfx_amount", "How many", "", amount, (20.0, 300.0, 10.0), " %"));
+        }
         let moves = R { kind: "seg", key: "motion".into(), label: "Animations".into(), sub: crate::motion::hint(), value: crate::motion::pick(), opts: crate::motion::PICKS.iter().map(|(v, l)| opt(v, l)).collect(), col: true, ..Default::default() };
 
-        let mut theme = vec![R { kind: "themes", ..Default::default() }];
-        if self.s("theme") == "custom" {
-            theme.push(R {
-                kind: "colors",
-                label: "Your own colours".into(),
-                sub: "Echo works the rest out from these. Dark backgrounds are easiest to read. Double-click the round preview in the picker and the colour goes through the rainbow.".into(),
-                opts: ["theme_accent", "theme_bg", "theme_hi"].map(|k| opt(k, &self.s(k))).to_vec(),
-                btn: "Reset".into(),
-                act: "themereset".into(),
-                ..Default::default()
-            });
+        let now = self.look();
+        let swatch = |key: &str, label: &str, sub: &str, colours: &[&str]| {
+            let cur = if key == "theme_btn" { self.s(key) } else { crate::lib_color::now(self, key) };
+            let mut opts: Vec<_> = colours.iter().map(|c| opt(c, "")).collect();
+            if key == "theme_btn" {
+                opts.insert(0, opt("", "Same"));
+            }
+            R { kind: "swatch", key: key.into(), label: label.into(), sub: sub.into(), vtext: crate::lib_color::now(self, key), value: cur, opts, ..Default::default() }
+        };
+        const COLOURS: [&str; 7] = [crate::look::ACCENT, "#1fae8c", "#5fae3a", "#e0a93a", "#ef7a2a", "#e03c3c", "#e0609e"];
+        let mut theme = vec![R { kind: "themes", ..Default::default() }, swatch("theme_accent", "Colour", "What is picked, switched on or playing.", &COLOURS)];
+        if now.id != "light" {
+            theme.push(swatch("theme_bg", "Background", "", &["#0c0c0f", "#000000", "#10151d", "#0c1412", "#17100f", "#1d1d22"]));
         }
+        theme.push(swatch("theme_btn", "Buttons", "\"Same\" gives them the colour above.", &COLOURS));
+        let mut shape = vec![slider("look_corners", "Round corners", "", self.n("look_corners") as f32, (0.0, 20.0, 1.0), " px")];
+        if now.id == "glass" {
+            shape.push(slider("look_blur", "Blur behind the glass", "", self.n("look_blur") as f32, (0.0, 24.0, 1.0), " px"));
+        }
+        shape.push(self.button("Back to the start", "The look Echo comes with. Your picture stays.", "Reset", "themereset"));
+        theme.extend(shape);
         let cols = R { sub: crate::rowfit::hint(&self.s("lib_cols")), ..self.seg("lib_cols", "Clips per row", ["2", "3", "4", "5", "6"].map(|n| (n.into(), n.into(), String::new())).to_vec()) };
         let library = vec![
             cols,
             self.sw("hover_play", "Play clips under the mouse", "Without sound."),
-            self.sw("on_this_day", "\"On this day\"", "A clip from the same date in an earlier year, above your library."),
         ];
-        ("Appearance".into(), String::new(), vec![bx("", vec![lang, size, effect, moves]), bx("Theme", theme), bx("Library", library)], String::new())
+        let home = self.b("home_page");
+        let mut first = vec![
+            self.sw("home_page", "Home page", "New clips, edits you left half done, clips from this day in earlier years and your games on one page."),
+            self.seg("start_page", "Echo opens in", vec![opt("home", "Home"), opt("library", "Library")]),
+            self.sw("on_this_day", "\"On this day\"", if home { "Clips from the same date in an earlier year, on the Home page." } else { "A clip from the same date in an earlier year, above your library." }),
+        ];
+        if !home {
+            first[1] = dim(first[1].clone(), true, "The Home page is off");
+        }
+        ("Appearance".into(), String::new(), vec![bx("Theme", theme), bx("Behind the app", back), bx("Library", library), bx("Home", first), bx("Language and size", vec![lang, size, moves])], String::new())
     }
 
     pub(super) fn notify_page(&self) -> Page {
-        let (popup, auto) = (self.b("show_overlay"), self.b("auto_clips"));
-        let show = vec![
-            self.sw("show_overlay", "In-game popup", if cfg!(windows) { "Show a small \"Clip saved\" over borderless and windowed games. In full screen you only hear the sound." } else { "Show a small \"Clip saved\" over borderless and windowed games." }),
-            gone(dim(self.sel("auto_popup", "Popup for auto-clips", "", vec![opt("on", "Every time"), opt("limit", "Only when it stops saving"), opt("off", "Never")]), !popup, "In-game popup is off"), !auto, "Auto-clips are off"),
-        ];
+        let show = vec![self.sw("show_overlay", "In-game popup", if cfg!(windows) { "Show a small \"Clip saved\" over borderless and windowed games. In full screen you only hear the sound." } else { "Show a small \"Clip saved\" over borderless and windowed games." })];
         let files = self.v.get("sound_files").and_then(|x| x.as_object()).cloned().unwrap_or_default();
         // a sound: which one it is (the built-in one, or a .wav of your own), hear it, on or off
         let snd = |key: &str, label: &str, sub: &str, ev: &str| {
             let own = files.get(ev).and_then(|f| f.as_str()).filter(|f| !f.is_empty()).map(|f| f.rsplit(['\\', '/']).next().unwrap_or(f).to_string());
-            let mut opts = vec![opt("", if ev == "auto" { "Its own sound" } else { "Built-in" })];
-            if ev == "auto" {
-                opts.push(opt("saved", "Same as my clips"));
-            }
+            let mut opts = vec![opt("", "Built-in")];
             opts.extend(own.iter().map(|f| opt("own", f)));
             opts.push(opt("pick", "Choose a .wav…"));
-            let same = ev == "auto" && self.s("auto_sound") == "saved";
             R {
                 kind: "sound",
                 key: key.into(),
                 key2: format!("snd:{ev}"),
                 label: label.into(),
                 sub: sub.into(),
-                on: if ev == "auto" { self.s("auto_sound") != "off" } else { self.b(key) },
-                value: if same { "saved" } else if own.is_some() { "own" } else { "" }.into(),
+                on: self.b(key),
+                value: if own.is_some() { "own" } else { "" }.into(),
                 opts,
                 act: format!("sound:{ev}"),
                 ..Default::default()
             }
         };
-        const OFF: &str = "Auto-clips are off";
         let sounds = vec![
             self.pct_slider("sound_volume", "Volume", "Doesn't change your own .wav files.", 1.0, None),
             snd("sound_on_save", "Clip saved", "", "saved"),
-            gone(snd("auto_sound_on", "Auto-clip saved", "Also when a moment is only marked.", "auto"), !auto, OFF),
-            gone(self.pct_slider("auto_volume", "Volume for auto-clips", "", 1.0, None), !auto || self.s("auto_sound") == "off", if auto { "The sound is off" } else { OFF }),
             snd("sound_on_shot", "Screenshot", "", "shot"),
             snd("sound_on_mark", "Bookmark", "Also when a recording starts or stops.", "mark"),
             snd("sound_on_fail", "Saving failed", "", "failed"),
@@ -102,9 +133,6 @@ impl Store {
     /// what a pick in a sound's list does: the button's action it stands for ("" = nothing more)
     pub fn sound_pick(&mut self, key: &str, val: &str) -> Option<String> {
         let ev = key.strip_prefix("snd:")?;
-        if ev == "auto" {
-            let _ = self.set("auto_sound", if val == "saved" { "saved" } else { "auto" });
-        }
         Some(match val {
             "pick" => format!("soundpick:{ev}"),
             "" => format!("soundreset:{ev}"),
@@ -142,7 +170,7 @@ impl Store {
                 ..Default::default()
             });
         }
-        upd.push(self.button(
+        if echo_core::net::ORIGINAL { upd.push(self.button(
             "Update channel",
             match ch {
                 "beta" => "Beta gets new versions a little earlier than everyone else.",
@@ -151,9 +179,8 @@ impl Store {
             },
             crate::setup::channel_label(ch),
             "channel",
-        ));
+        )); }
 
-        let model = self.sel("caption_model", "Speech model", "Runs on your PC. Echo downloads it the first time you use Captions.", vec![opt("base", "Fast (~150 MB)"), opt("small", "Accurate (~470 MB)")]);
         // lives in native_ui.json (perf.rs); the privacy page has the whole list
         let perf = R {
             kind: "switch",
@@ -168,10 +195,10 @@ impl Store {
         (
             "App Settings".into(),
             String::new(),
-            // HussEcho: updates and the anonymous numbers belong to the original
-            [bx("Starting and closing", start), bx("Updates", upd), bx("Captions in the editor", vec![model, self.caption_lang()]), bx("Privacy", vec![perf])]
+            // HussEcho: no anonymous numbers, and updates only where they can be installed (hussupd.rs)
+            [bx("Starting and closing", start), bx("Updates", upd), bx("Privacy", vec![perf])]
                 .into_iter()
-                .filter(|b| echo_core::net::ORIGINAL || !matches!(b.title.as_str(), "Updates" | "Privacy"))
+                .filter(|b| echo_core::net::ORIGINAL || b.title != "Privacy" && (b.title != "Updates" || crate::setup::can_self_update()))
                 .collect(),
             String::new(),
         )
@@ -180,7 +207,7 @@ impl Store {
     pub(super) fn help_page(&self) -> Page {
         // the results come under the row, no dialog
         let mut test = self.button("Self-test", "Echo records 6 seconds and checks the picture and every sound track. Play some sound and say something meanwhile.", "Run self-test", "selftest");
-        self_test_row(&mut test, false);
+        self_test_row(&mut test);
         let log = if !echo_core::net::ORIGINAL {
             self.button("Log", "What the app did, your settings and your PC's parts, without passwords or keys. It stays on this PC.", "Open log", "sendlog")
         } else {
@@ -239,17 +266,5 @@ mod tests {
         s.v.insert("sound_files".into(), serde_json::json!({"saved": "C:\\Sounds\\ding.wav"}));
         let r = row(&s, "sound_on_save");
         assert!(r.value == "own" && r.opts.iter().any(|o| o.0 == "own" && o.1 == "ding.wav"));
-    }
-
-    #[test]
-    fn what_belongs_to_auto_clips_is_there_only_with_them() {
-        let mut s = store("auto");
-        let gone = |s: &Store| s.notify_page().2.into_iter().flat_map(|b| b.rows).filter(|r| r.gone).count();
-        s.v.insert("auto_clips".into(), Value::Bool(false));
-        assert_eq!(gone(&s), 3);
-        s.v.insert("auto_clips".into(), Value::Bool(true));
-        assert_eq!(gone(&s), 0);
-        s.v.insert("auto_sound".into(), "off".into());
-        assert_eq!(gone(&s), 1); // its volume
     }
 }

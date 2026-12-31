@@ -29,12 +29,11 @@ pub(super) fn gone(mut r: R, off: bool, why: &str) -> R {
 }
 
 /// id, name, heading above it ("" = same group), icon
-pub const NAV: [(&str, &str, &str, &str); 14] = [
+pub const NAV: [(&str, &str, &str, &str); 13] = [
     ("hotkeys", "Hotkeys", "RECORDING", "M4 6h16a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-16a2 2 0 0 1 -2 -2v-8a2 2 0 0 1 2 -2z M6 10h.1M10 10h.1M14 10h.1M18 10h.1M7 14h10"),
     ("quality", "Quality", "", "M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0 M14 6a2 2 0 1 0 4 0a2 2 0 1 0 -4 0z M8 12a2 2 0 1 0 4 0a2 2 0 1 0 -4 0z M16 18a2 2 0 1 0 4 0a2 2 0 1 0 -4 0z"),
     ("audio", "Audio", "", "M4 9v6h4l5 4V5L8 9z M16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12"),
     ("games", "Games", "", "M7 7h10a5 5 0 0 1 5 5v1a5 5 0 0 1 -5 5h-10a5 5 0 0 1 -5 -5v-1a5 5 0 0 1 5 -5z M7 11v3M5.5 12.5h3 M15.2 11.5a0.8 0.8 0 1 0 1.6 0a0.8 0.8 0 1 0 -1.6 0z M17.2 13.5a0.8 0.8 0 1 0 1.6 0a0.8 0.8 0 1 0 -1.6 0z"),
-    ("auto", "Auto-clips", "", "M13 3L5 13.5h6L10 21l8-10.5h-6z"),
     ("storage", "Storage", "CLIPS", "M5 4h14a2 2 0 0 1 2 2v3a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-3a2 2 0 0 1 2 -2z M5 13h14a2 2 0 0 1 2 2v3a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-3a2 2 0 0 1 2 -2z M7 7.5h.1M7 16.5h.1"),
     ("sharing", "Copying", "", "M12 15V4 M8 7.5L12 3.5l4 4 M5 12.5V18a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5.5"),
     ("cloud", "Your cloud", "", "M7 19a5 5 0 0 1-.7-9.95A6 6 0 0 1 18 9a4.5 4.5 0 0 1 0 10z"),
@@ -52,7 +51,7 @@ pub(super) fn here(page: &str) -> bool {
 }
 
 /// What a page or a row was called before 26 Dec 2026, so the search still finds it by that name: page or key -> old names.
-const WAS: [(&str, &[&str]); 14] = [
+const WAS: [(&str, &[&str]); 13] = [
     ("hotkeys", &["Capture Hotkeys"]),
     ("storage", &["Clips & Storage"]),
     ("app_tracks", &["Per-app tracks"]),
@@ -66,7 +65,6 @@ const WAS: [(&str, &[&str]); 14] = [
     ("watermark_style", &["Watermark"]),
     ("watermark_size", &["Watermark size"]),
     ("share_watermark", &["Watermark on share links"]),
-    ("auto_popup", &["Notice in the corner"]),
 ];
 
 fn was(id: &str) -> &'static [&'static str] {
@@ -93,14 +91,13 @@ impl Store {
             "hotkeys" => self.hotkeys_page(),
             "audio" => self.audio_page(),
             "games" => self.games_page(),
-            "auto" => self.auto_page(),
             "storage" => self.storage_page(),
             "sharing" => self.sharing_page(),
             "cloud" => self.cloud_page(),
             "appearance" => self.appearance_page(),
             "notify" => self.notify_page(),
             "help" => self.help_page(),
-            "setup" | "quality" | "profile" | "community" => self.section_here(sec),
+            "setup" | "captions" | "quality" | "profile" | "community" => self.section_here(sec),
             _ => self.app_page(),
         }
     }
@@ -139,7 +136,7 @@ impl Store {
                     .filter(|r| r.kind != "hotkey" || seen.insert(r.key.clone()))
                     .collect();
                 if !rows.is_empty() {
-                    // the path line in the picked language too ("AUTO-CLIPS · GAMES" stayed English)
+                    // the path line in the picked language too
                     let title = if b.title.is_empty() { crate::i18n::tr(label) } else { format!("{} · {}", crate::i18n::tr(label), crate::i18n::tr(&b.title)) };
                     out.push(B { title, btn: b.btn, act: b.act, rows });
                 }

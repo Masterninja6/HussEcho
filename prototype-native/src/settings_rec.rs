@@ -1,6 +1,6 @@
-//! Settings, the pages about recording: Hotkeys, Audio, Games, Auto-clips (Quality is in settings.rs). What stands on which page, and in
+//! Settings, the pages about recording: Hotkeys, Audio, Games (Quality is in settings.rs). What stands on which page, and in
 //! which order: `NAV` in settings_order.rs. Every row is made here once; no setting is on two pages.
-use super::order::{bx, bxb, dim, gone, Page};
+use super::order::{bx, bxb, dim, Page};
 use super::*;
 
 impl Store {
@@ -115,7 +115,6 @@ impl Store {
             dim(self.sel("mic_device", "Device", "Pick your headset if the default is something else, like a controller.", mics), !mic, MIC_OFF),
         ];
         mic_rows.push(dim(self.sw("mic_denoise", "Remove background noise", "Filter out your keyboard, fans and hum. Uses a little of your processor."), !mic, MIC_OFF));
-        mic_rows.push(dim(self.sw("mic_mono", "Mono", "For when your voice is only in one ear."), !mic, MIC_OFF));
 
         let app = |key: &str, sw: &str, label: &str, names: &str| {
             let mut r = self.pct_slider(key, label, names, 2.0, Some(sw));
@@ -220,55 +219,6 @@ impl Store {
         )
     }
 
-    pub(super) fn auto_page(&self) -> Page {
-        let on = self.b("auto_clips");
-        const OFF: &str = "Auto-clips are off";
-        let mut games = vec![];
-        let mut own = vec![];
-        let mut saves = self.s("auto_do") != "mark";
-        for s in crate::autoclip::SOURCES.iter().filter(|s| crate::autoclip::shown(s)) {
-            let here = on && self.b(s.key);
-            games.push(dim(R { icon: game_icon_file(s.name), ..self.sw(s.key, s.name, &rows::source_sub(s, here)) }, !on, OFF));
-            if here {
-                let mut rows: Vec<R> = if s.events.len() > 1 { s.events.iter().map(|e| self.sw(e.0, e.1, "")).collect() } else { vec![] };
-                let mode = format!("{}_do", s.key);
-                // one game that saves is enough for the lengths to count
-                saves |= self.s(&mode) == "clip";
-                rows.push(self.sel(&mode, "In this game", "", vec![opt("", "As set above"), opt("clip", "Save a clip"), opt("mark", "Only mark it")]));
-                own.push(bx(s.name, rows));
-            }
-        }
-        // what does nothing right now isn't on the page; the search still finds it
-        let (no, why) = (!on || !saves, if on { "Moments are only marked" } else { OFF });
-        let mut len = self.sel("auto_before", "Length", "Before and after the moment. Never longer than your longest clip key.", days_opts(&[(5, "5 s before"), (10, "10 s before"), (15, "15 s before"), (30, "30 s before"), (60, "1 min before")]));
-        let after = self.sel("auto_after", "", "", days_opts(&[(2, "2 s after"), (5, "5 s after"), (10, "10 s after"), (20, "20 s after")]));
-        (len.key2, len.value2, len.opts2) = (after.key, after.value, after.opts);
-        let clip = vec![
-            gone(
-                self.seg(
-                    "auto_do",
-                    "When something happens",
-                    vec![
-                        opth("clip", "Save a clip", "Each moment becomes a clip in your library."),
-                        opth("mark", "Only mark it", "A small icon at that moment in the next clip or recording you save yourself."),
-                    ],
-                ),
-                !on,
-                OFF,
-            ),
-            gone(len, no, why),
-            gone(self.sw("auto_tag", "Tag with what happened", "Find them later by \"Ace\", \"Goal\" or \"Achievement\"."), no, why),
-        ];
-        let many = vec![
-            gone(self.sel("auto_gap", "Moments close together", "Everything within this time ends up in one clip, and Echo waits that long before it saves. Kills in one round are always one clip.", days_opts(&[(0, "Own clips"), (10, "Within 10 s"), (20, "Within 20 s"), (40, "Within 40 s")])), no, why),
-            gone(self.sel("auto_pause", "Pause between clips", "", days_opts(&[(0, "None"), (30, "30 seconds"), (60, "1 min"), (180, "3 min"), (600, "10 min")])), no, why),
-            gone(self.sel("auto_max", "Most clips per game", "The count starts over after half an hour with nothing to clip.", days_opts(&[(5, "5"), (10, "10"), (20, "20"), (50, "50"), (100, "100"), (0, "No limit")])), no, why),
-            gone(self.sw("auto_skip_own", "Skip moments you already clipped", ""), no, why),
-        ];
-        let mut boxes = vec![bx("", vec![self.sw("auto_clips", "Auto-clips", "")]), bx("Games", games), bx("The clip", clip), bx("How many", many)];
-        boxes.extend(own);
-        ("Auto-clips".into(), "Echo saves kills, goals and achievements by itself.".into(), boxes, String::new())
-    }
 }
 
 const MIC_OFF: &str = "The microphone is off";

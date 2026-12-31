@@ -245,20 +245,6 @@ impl Osd {
         }
     }
 
-    fn poly(points: &[&[(f32, f32)]]) -> Option<Path> {
-        let mut pb = PathBuilder::new();
-        for line in points {
-            for (i, &(x, y)) in line.iter().enumerate() {
-                if i == 0 {
-                    pb.move_to(x, y)
-                } else {
-                    pb.line_to(x, y)
-                }
-            }
-        }
-        pb.finish()
-    }
-
     /// everything that doesn't move every frame
     fn draw_base(&mut self, st: &State, pw: u32, ph: u32) -> Option<Pixmap> {
         let sf = st.sf;
@@ -368,7 +354,7 @@ impl Osd {
             m.stroke_path(&rrect(sx, sy, sw, sh, s(10.0), s(10.0), s(10.0), s(10.0))?, &solid(c(255, 255, 255, 0x2e)), &stroke, Transform::identity(), None);
 
             // ---- controls row (11 Nov 2026): the same places as player.slint's bar (padding 12, spacing 4):
-            // play 36 | 6 | time ... SPEED 1.00× | 10 | VOL + 10 ticks (71) | 8 | fullscreen 34
+            // play 36 | 6 | time ... SPEED 1.00× | 10 | speaker 30 | volume 92 | 8 | fullscreen 34
             let cy = s(top + STRIP + CTL / 2.0);
             let white = c(255, 255, 255, 255);
             // play: Home's optically centred triangle (22 px in the 36 px button); pause: two 3 px bars, 4 px apart
@@ -421,10 +407,8 @@ impl Osd {
             };
             // right side, from the right edge (logical px)
             let fs_x = w - 12.0 - 34.0;
-            let vol_x = fs_x - 4.0 - 8.0 - 4.0 - 71.0;
-            let lbl = if st.muted { "MUTED" } else { "VOL" };
-            let lbl_w = caps_w(lbl) / sf + 8.0;
-            let lbl_x = vol_x - 4.0 - lbl_w;
+            let vol_x = fs_x - 4.0 - 8.0 - 4.0 - 92.0;
+            let lbl_x = vol_x - 4.0 - 30.0;
             // exit fullscreen: rounded corners (Ic2.unfs), 20 px in the 34 px button
             {
                 let mut pb = PathBuilder::new();
@@ -448,33 +432,42 @@ impl Osd {
                     Self::icon(&mut m, &p, s(fs_x + 7.0), cy - s(10.0), s(20.0), false, sf);
                 }
             }
-            // VOL / MUTED (accent while muted)
+            // the speaker (Ic.vol / Ic.mute, 18 px in the 30 px button)
             let (ar, ag, ab) = st.accent;
-            caps(&mut m, s(lbl_x + 4.0), lbl, if st.muted { (ar, ag, ab) } else { (0xbb, 0xbb, 0xbb) });
-            // 10 slanted ticks (4 x 12, skewed): dim, then the lit part cut at the volume (faint while muted)
-            let tick = |i: usize| -> Option<Path> {
-                let x = vol_x + i as f32 * 7.0;
-                Self::poly(&[&[(s(x + 3.9), cy - s(6.0)), (s(x + 7.9), cy - s(6.0)), (s(x + 4.0), cy + s(6.0)), (s(x), cy + s(6.0)), (s(x + 3.9), cy - s(6.0))]])
-            };
-            for i in 0..10 {
-                if let Some(p) = tick(i) {
-                    m.fill_path(&p, &solid(c(255, 255, 255, 46)), FillRule::Winding, Transform::identity(), None);
+            {
+                let mut pb = PathBuilder::new();
+                pb.move_to(4.0, 9.0);
+                for (x, y) in [(8.0, 9.0), (13.0, 5.0), (13.0, 19.0), (8.0, 15.0), (4.0, 15.0)] {
+                    pb.line_to(x, y);
+                }
+                pb.close();
+                if st.muted {
+                    pb.move_to(17.0, 9.5);
+                    pb.line_to(22.0, 14.5);
+                    pb.move_to(22.0, 9.5);
+                    pb.line_to(17.0, 14.5);
+                } else {
+                    pb.move_to(16.5, 9.0);
+                    pb.quad_to(19.0, 12.0, 16.5, 15.0);
+                }
+                if let Some(p) = pb.finish() {
+                    Self::icon(&mut m, &p, s(lbl_x + 6.0), cy - s(9.0), s(18.0), false, sf);
                 }
             }
-            let v = st.volume.clamp(0.0, 1.0);
-            if v > 0.0 {
-                let mut vm = Mask::new(pw, ph)?;
-                if let Some(r) = Rect::from_xywh(s(vol_x), 0.0, s(71.0 * v), ph as f32) {
-                    vm.fill_path(&PathBuilder::from_rect(r), FillRule::Winding, false, Transform::identity());
+            // the volume: a line with a knob (player.slint VolBar: 5 px in from both ends, the knob's half)
+            {
+                let v = st.volume.clamp(0.0, 1.0);
+                let (x0, ww) = (vol_x + 6.0, 92.0 - 12.0);
+                let line = |x: f32, w: f32| rrect(s(x), cy - s(2.0), s(w), s(4.0), s(2.0), s(2.0), s(2.0), s(2.0));
+                m.fill_path(&line(x0, ww)?, &solid(c(255, 255, 255, 56)), FillRule::Winding, Transform::identity(), None);
+                let lit = if st.muted { c(255, 255, 255, 110) } else { c(ar, ag, ab, 255) };
+                if v * ww >= 4.0 {
+                    m.fill_path(&line(x0, ww * v)?, &solid(lit), FillRule::Winding, Transform::identity(), None);
                 }
-                let lit = if st.muted { c(255, 255, 255, 82) } else { c(255, 255, 255, 235) };
-                for i in 0..10 {
-                    if let Some(p) = tick(i) {
-                        m.fill_path(&p, &solid(lit), FillRule::Winding, Transform::identity(), Some(&vm));
-                    }
+                if let Some(p) = PathBuilder::from_circle(s(x0 + ww * v), cy, s(6.0)) {
+                    m.fill_path(&p, &solid(if st.muted { c(190, 190, 196, 255) } else { white }), FillRule::Winding, Transform::identity(), None);
                 }
-            }
-            // SPEED 1.00× (not while trimming - the trim times sit there)
+            }            // SPEED 1.00× (not while trimming - the trim times sit there)
             if !st.trimming {
                 if let Some(f) = mono {
                     let val = format!("{:.2}×", st.speed);

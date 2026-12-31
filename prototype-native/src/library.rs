@@ -374,8 +374,23 @@ pub fn ago(t: SystemTime) -> String {
     }
 }
 
-/// Echo's fmtSize (decimal units)
+/// a size the way Windows counts it (1 GB = 1024 MB), so a clip and a drive say here what Explorer says
 pub fn fmt_size(b: u64) -> String {
+    const GB: f64 = echo_core::storagecap::GB as f64;
+    let b = b as f64;
+    if b >= GB * 1024.0 {
+        format!("{:.1} TB", b / GB / 1024.0)
+    } else if b >= GB * 100.0 {
+        format!("{:.0} GB", b / GB)
+    } else if b >= GB {
+        format!("{:.1} GB", b / GB)
+    } else {
+        format!("{:.1} MB", b * 1024.0 / GB)
+    }
+}
+
+/// The clouds count in thousands, and so do their plans and the Cloud limit
+pub fn fmt_size_cloud(b: u64) -> String {
     let b = b as f64;
     if b >= 1e9 {
         format!("{:.2} GB", b / 1e9)
@@ -401,6 +416,18 @@ pub fn group_name(secs: i64, d0: i64) -> String {
         chrono::DateTime::from_timestamp(secs, 0)
             .map(|d| crate::badge_when::in_lang(&d.with_timezone(&chrono::Local), false))
             .unwrap_or_default()
+    }
+}
+
+/// a clip's band in "By game": its game (the top folder); inside a game's own page its sub-folder
+fn game_band(c: &Clip, nav: &str) -> String {
+    if let Some(g) = nav.strip_prefix("game:") {
+        let sub = c.folder.strip_prefix(g).unwrap_or("").trim_start_matches('/');
+        return if sub.is_empty() { g.rsplit('/').next().unwrap_or(g).to_string() } else { sub.replace('/', " / ") };
+    }
+    match c.folder.split('/').next().filter(|f| !f.is_empty()).unwrap_or(&c.game) {
+        "" => "Other clips".into(),
+        g => g.to_string(),
     }
 }
 
@@ -741,6 +768,8 @@ pub struct LibModel {
     pub nav: RefCell<String>,
     pub search: RefCell<String>,
     pub sort: RefCell<String>,
+    /// how the list is split: "day", "game" or "none" (all together)
+    pub group: RefCell<String>,
     /// filter panel picks: group -> keys ("game" / "type" / "tag")
     pub fsel: RefCell<BTreeMap<String, Vec<String>>>,
     pub cols: Cell<usize>,
@@ -841,7 +870,7 @@ fn grid_rows(groups: &[(String, usize, usize)], cols: usize, saves: usize, extra
     }
     for (name, first, n) in groups {
         let (first, n) = (*first, *n);
-        rows.push(head(name, &n.to_string(), first));
+        rows.push(head(name, &if n > 0 { n.to_string() } else { String::new() }, first));
         let mut k = 0;
         while k < n || left > 0 {
             let s = left.min(cols);
@@ -883,6 +912,7 @@ impl LibModel {
             nav: RefCell::new("all".into()),
             search: Default::default(),
             sort: RefCell::new("new".into()),
+            group: RefCell::new("day".into()),
             fsel: Default::default(),
             cols: Cell::new(4),
             rows: Rc::new(VecModel::default()),
@@ -1291,6 +1321,15 @@ impl LibModel {
             "name" => v.sort_by(|&a, &b| natural_cmp(&all[a].name, &all[b].name)),
             _ => v.sort_by(|&a, &b| time_order(at(a), at(b), true)),
         }
+        if self.group.borrow().as_str() == "game" {
+            // the games in the order of their first clip in this sort, each one's clips together
+            let mut order: HashMap<String, usize> = HashMap::new();
+            for &i in &v {
+                let n = order.len();
+                order.entry(game_band(&all[i], &nav)).or_insert(n);
+            }
+            v.sort_by_key(|&i| order[&game_band(&all[i], &nav)]);
+        }
         *self.spots.borrow_mut() = spots;
         *self.view.borrow_mut() = v;
         self.notify.reset();
@@ -1347,13 +1386,18 @@ impl LibModel {
         let cols = self.cols.get().max(1);
         let d0 = day_start();
         let sort = self.sort.borrow().clone();
+        let group = self.group.borrow().clone();
+        let nav = self.nav.borrow().clone();
         let view = self.view.borrow();
         let mut groups: Vec<(String, usize, usize)> = vec![]; // name, first, n
         for (i, &ci) in view.iter().enumerate() {
             let name = match sort.as_str() {
+                _ if group == "game" => game_band(&self.all.borrow()[ci], &nav),
                 "big" => "Largest first".to_string(),
                 "long" => "Longest first".to_string(),
                 "name" => "By name".to_string(),
+                "old" if group == "none" => "Oldest first".to_string(),
+                _ if group == "none" => "Newest first".to_string(),
                 _ => group_name(
                     self.spots.borrow().get(&ci).map_or_else(|| self.all.borrow()[ci].secs, |s| s.0.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)),
                     d0,
@@ -1368,6 +1412,9 @@ impl LibModel {
         // never shows a card without its text (patched in place: an unchanged card isn't redrawn)
         let infos = self.saving_infos();
         let saves = infos.len();
+        if saves > 0 && group == "game" && !groups.is_empty() {
+            groups.insert(0, ("New".into(), 0, 0)); // whichever game comes first isn't the one being saved
+        }
         patch_rows(&self.savings, infos);
         let rows = {
             let meta = self.meta.borrow();
@@ -2358,6 +2405,7 @@ impl LibModel {
         let icon = self.folder_icon(&row.folder, alias);
         let lit = crate::navlight::of_icon(icon.as_ref());
         row.has_img = icon.is_some();
+        row.own_icon = Self::own_icon_file(&row.folder).is_some_and(|p| p.is_file());
         row.img = icon.unwrap_or_default();
         row.lit = lit.is_some();
         (row.lit_a, row.lit_b) = lit.unwrap_or_default();
@@ -2377,6 +2425,35 @@ impl LibModel {
     }
 
     fn icon_on_disk(&self, folder: &str, alias: &BTreeMap<String, String>) -> Option<Image> {
+        self.icon_there(folder, alias).or_else(|| if crate::gamepic::place(folder) { self.icon_there(folder, alias) } else { None })
+    }
+
+    /// A picture of one's own for a folder (128 px, cut to a square); None = back to the game's own
+    pub fn set_own_icon(folder: &str, pic: Option<&Path>) -> Result<(), String> {
+        let to = Self::own_icon_file(folder).ok_or("no folder for the icons")?;
+        let Some(pic) = pic else {
+            return std::fs::remove_file(&to).map_err(|e| e.to_string());
+        };
+        let img = image::open(pic).map_err(|_| "That picture can't be read".to_string())?;
+        if let Some(d) = to.parent() {
+            std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+        }
+        img.resize_to_fill(128, 128, image::imageops::FilterType::Lanczos3).save(&to).map_err(|e| e.to_string())
+    }
+    /// a folder was renamed: its own icon and its sub-folders' come along
+    pub fn own_icons_follow(&self, old: &str, new: &str) {
+        let sub = format!("{new}/");
+        let subs = self.folder_set().into_iter().filter_map(|f| Some((format!("{old}/{}", f.strip_prefix(&sub)?), f)));
+        for (from, to) in std::iter::once((old.to_string(), new.to_string())).chain(subs.collect::<Vec<_>>()) {
+            if let (Some(a), Some(b)) = (Self::own_icon_file(&from), Self::own_icon_file(&to)) {
+                if a != b && a.is_file() && !b.exists() {
+                    let _ = std::fs::rename(a, b);
+                }
+            }
+        }
+    }
+
+    fn icon_there(&self, folder: &str, alias: &BTreeMap<String, String>) -> Option<Image> {
         let mut paths: Vec<PathBuf> = Self::own_icon_file(folder).into_iter().collect();
         paths.extend(Self::local_icon_files(folder, alias));
         paths.extend([crate::game_sync::icon_file(folder), crate::gamepic::icon_file(folder)]);

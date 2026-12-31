@@ -78,7 +78,7 @@ mod tests {
     /// without a setting saved and without a restart
     #[test]
     fn the_update_checks_list_is_taken_over_at_once() {
-        let s = include_str!("autoclip/mod.rs");
+        let s = include_str!("flags.rs");
         let f = &s[s.find("pub fn set_flags(").unwrap()..];
         assert!(f[..f.find("\n}").unwrap()].contains("crate::recswitches::set()"));
     }

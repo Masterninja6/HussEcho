@@ -7,7 +7,7 @@
 //! that version (a hand-made build is 0.1.0 and never offers updates, like Echo).
 use crate::settings::Store;
 use crate::{AppWindow, LangItem, SBox, SRow, Su, SuStep, Tour, Upd, UpdOld};
-use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use slint::{ComponentHandle, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -75,44 +75,28 @@ pub fn refresh(a: &AppWindow, st: &Store) {
         a.global::<Su>().set_boxes(ModelRc::from(model.clone()));
         crate::settings::apply(model, inner, st.boxes_of("setup"));
         let steps: Vec<SuStep> = st.titles_of("setup").iter().map(|t| step_text(t)).collect();
-        // Community's step came or went meanwhile: somebody past it stays on the step they're reading
-        let su = a.global::<Su>();
-        let (was, at) = (su.get_steps().row_count(), steps.iter().position(|s| s.name == "Community"));
-        if at.is_some_and(|at| was + 1 == steps.len() && su.get_step() >= at as i32) {
-            su.set_step(su.get_step() + 1);
-            su.set_reached(su.get_reached() + 1);
-        }
         a.global::<Su>().set_steps(ModelRc::new(VecModel::from(steps)));
     });
     fill_langs(a);
 }
 
-/// (heading, intro, optional, icon) of a setup step, by its name in the list. The icons are the ones the same things
-/// have elsewhere in Echo (Settings menu, title bar, library); the globe is the only one drawn for this.
+/// heading, intro and icon of a setup step, by its name in the list. The icons are the ones the same things have elsewhere in Echo.
 pub fn step_text(title: &str) -> SuStep {
-    let (head, intro, optional, icon) = match title {
-        "Language" => ("Your language", "Echo uses your PC's language if it has it. You can pick another one here.", false, GLOBE),
-        "Save key" => ("Your save key", "Press it in any game and Echo saves what just happened.", false, nav_icon("hotkeys")),
-        "Microphone" => ("Your microphone", "Your voice gets its own track. You can turn it down or off later in the editor.", false, MIC),
-        "Quality" => ("Your recordings", "Choose what Echo records and how sharp it looks.", false, nav_icon("quality")),
-        "Auto-clips" => ("Auto-clips", "Echo can save your kills, goals and achievements by itself, without a key. Turn on what you play.", false, nav_icon("auto")),
-        "Old clips" => ("Your old clips", "If you used another clip app, you can copy your clips to Echo. You can also do this later.", false, MOVE_IN),
-        "Community" => ("Do you want Community in Echo?", "Adds clips from other players to Home.", false, nav_icon("community")),
-        "Start with PC" => ("Start with your PC", "Echo starts when you sign in and stays in the background. When this is off, your save key does nothing until you open Echo.", false, POWER),
-        "Disk space" => ("Disk space", "Echo can shrink old clips while your PC is idle, stay under a storage limit or delete old clips. Favourites are always kept.", true, nav_icon("storage")),
-        _ => (title, "", true, ""),
+    let (head, intro, icon) = match title {
+        "Look" => ("Pick your look", "You see it behind this window right away. Your own colours are in Settings › Appearance.", nav_icon("appearance")),
+        "First page" => ("What opens first?", "The other one is one click away. You can change this in Settings › Appearance.", HOUSE),
+        "Save key" => ("Your save key", "Press it in any game and Echo saves what just happened.", nav_icon("hotkeys")),
+        "Mic and quality" => ("Your microphone and quality", "Your voice gets its own track, so you can turn it down later in the editor.", nav_icon("quality")),
+        "Old clips" => ("Bring your old clips?", "Echo found these on your PC. Ticked ones are copied with their dates and folders. The originals stay where they are.", MOVE_IN),
+        _ => (title, "", ""),
     };
-    SuStep { name: title.into(), head: head.into(), intro: intro.into(), optional, lang: title == "Language", icon: icon.into() }
+    SuStep { name: title.into(), head: head.into(), intro: intro.into(), icon: icon.into() }
 }
 
-const GLOBE: &str = "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z M3.5 9h17 M3.5 15h17 M12 3c-2.4 2.5-3.6 5.5-3.6 9s1.2 6.5 3.6 9 M12 3c2.4 2.5 3.6 5.5 3.6 9s-1.2 6.5-3.6 9";
-/// the title bar's mic button
-const MIC: &str = "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z M5 11a7 7 0 0 0 14 0 M12 18v3";
+/// the sidebar's Home
+const HOUSE: &str = "M4 11l8-7 8 7 M6 9.5V20h12V9.5 M10 20v-6h4v6";
 /// Ic.move (Move to folder)
 const MOVE_IN: &str = "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M10 13h6 M13 10l3 3-3 3";
-/// shared icon la-power (on / off): the Start with your PC step
-const POWER: &str = "M12 3v8M6.3 6.3a8 8 0 1 0 11.4 0";
-
 fn nav_icon(id: &str) -> &'static str {
     crate::settings::NAV.iter().find(|n| n.0 == id).map_or("", |n| n.3)
 }
@@ -183,12 +167,22 @@ pub fn open_setup(a: &AppWindow) {
     let su = a.global::<Su>();
     su.set_step(0);
     su.set_reached(0);
+    su.set_finished(false);
     su.set_open(true);
     STORE.with(|s| {
         if let Some(st) = s.borrow().as_ref() {
+            crate::import::ticks_start(!st.borrow().b("setup_done"));
             refresh(a, &st.borrow());
         }
     });
+}
+
+/// is there a clip in this folder, or in one of the folders in it?
+fn had_clips(dir: &std::path::Path) -> bool {
+    let clip = |p: &std::path::Path| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4"));
+    let list = |d: &std::path::Path| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).collect::<Vec<_>>();
+    let top = list(dir);
+    top.iter().any(|p| clip(p)) || top.iter().filter(|p| p.is_dir() && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))).any(|d| list(d).iter().any(|p| clip(p)))
 }
 
 /// Settings buttons this module owns. true = handled.
@@ -237,6 +231,12 @@ pub fn wire(app: &AppWindow, store: Rc<RefCell<Store>>, r: Refresh) {
             }
             crate::home_inbox::choice::setup_done();
             a.global::<Su>().set_open(false);
+            // the ticked folders come in, but only when their step was on show and the setup wasn't skipped
+            let seen = steps.iter().position(|s| s == "Old clips").is_some_and(|at| a.global::<Su>().get_reached() >= at as i32);
+            if seen && a.global::<Su>().get_finished() {
+                let clips = PathBuf::from(store.borrow().s("clips_dir"));
+                crate::lib_import::start_all(&a, crate::import::to_bring(&clips), clips);
+            }
             store.borrow_mut().listening.clear();
             let w = a.as_weak();
             slint::Timer::single_shot(Duration::from_millis(600), move || {
@@ -247,7 +247,19 @@ pub fn wire(app: &AppWindow, store: Rc<RefCell<Store>>, r: Refresh) {
             });
         });
     }
-    let first = !store.borrow().v.get("setup_done").and_then(|v| v.as_bool()).unwrap_or(false);
+    let mut first = !store.borrow().v.get("setup_done").and_then(|v| v.as_bool()).unwrap_or(false);
+    // Echo was here before (a new Windows, a lost settings file): the clips folder already has clips. No questions, nothing to bring in again
+    if first && had_clips(&crate::library::find_clips_dir()) {
+        first = false;
+        let on = store.borrow().b(crate::pcstart::KEY);
+        let _ = store.borrow_mut().write(&[("setup_done", serde_json::json!(true)), ("lang_asked", serde_json::json!(true)), (crate::pcstart::KEY, serde_json::json!(on))]);
+        let w = app.as_weak();
+        slint::Timer::single_shot(Duration::from_secs(2), move || {
+            if let Some(a) = w.upgrade() {
+                crate::toast(&a, crate::i18n::tr("Welcome back. Your clips are still here."));
+            }
+        });
+    }
     if first || std::env::var("ECHO_SETUP").is_ok() {
         let w = app.as_weak();
         slint::Timer::single_shot(Duration::from_millis(400), move || {
@@ -327,7 +339,7 @@ pub fn wire(app: &AppWindow, store: Rc<RefCell<Store>>, r: Refresh) {
     // 2 h, and again when the window comes to the front (focused(), at most every 5 min)
     APP.with(|x| *x.borrow_mut() = Some(app.as_weak()));
     REFRESH.with(|x| *x.borrow_mut() = Some(r.clone()));
-    if echo_core::net::ORIGINAL {
+    if echo_core::net::ORIGINAL || can_self_update() {
         wire_updates(app);
         crate::autoupd::start(app);
     }
@@ -344,7 +356,7 @@ pub fn wire(app: &AppWindow, store: Rc<RefCell<Store>>, r: Refresh) {
     });
     // Crash tracking belongs to every build, including ones without updates.
     slint::Timer::single_shot(Duration::from_secs(60), crate::crashmark::start_done);
-    if !echo_core::net::ORIGINAL { return; }
+    if !echo_core::net::ORIGINAL && !can_self_update() { return; }
     // 16 Dec 2026: the last start ended within a minute (crashmark.rs, counted once rec_core::wire took the lock,
     // which runs after this): ask at once - a version that dies before 30 s could otherwise never get its fix
     slint::Timer::single_shot(Duration::from_secs(2), {
@@ -425,11 +437,15 @@ fn start_tour(a: &AppWindow) {
     tour_on(a);
 }
 
-/// The last steps open Settings. After the setup it ends on Home, started from Settings it stays there.
+/// The last steps open Settings. After the setup it ends on the page Echo opens with, started from Settings it stays there.
 fn tour_over(a: &AppWindow) {
     a.global::<Tour>().set_step(-1);
     if TOUR_HOME.with(|h| h.replace(false)) {
-        a.invoke_page("Home".into());
+        if crate::home_inbox::starts_in_library() {
+            a.invoke_pick_filter("all".into());
+        } else {
+            a.invoke_page("Home".into());
+        }
     }
 }
 
@@ -750,7 +766,9 @@ pub fn can_self_update() -> bool {
     static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *OK.get_or_init(|| {
         #[cfg(windows)]
-        let dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).filter(|d| d.join("uninstall.exe").exists());
+        let dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).filter(|d| d.join("uninstall.exe").exists())
+            // HussEcho's installer puts LICENSE.txt next to it. The copy Huss builds lies in the original's folder and has none
+            .filter(|d| echo_core::net::ORIGINAL || d.join("LICENSE.txt").exists());
         #[cfg(target_os = "linux")]
         let dir = crate::linux::own_appimage().and_then(|p| p.parent().map(|d| d.to_path_buf()));
         #[cfg(not(any(windows, target_os = "linux")))]
@@ -861,7 +879,7 @@ fn wire_updates(app: &AppWindow) {
             install(&a);
         }
     });
-    app.global::<Upd>().on_all_clicked(|| crate::open_url("https://echoclip.link/changelog"));
+    app.global::<Upd>().on_all_clicked(|| crate::open_url(if echo_core::net::ORIGINAL { "https://echoclip.link/changelog" } else { crate::hussupd::PAGE }));
 }
 
 /// the card's earlier-updates list from /changes (newest first)
@@ -1028,8 +1046,8 @@ fn retry_slot(take: bool) -> bool {
 }
 
 pub fn check_updates(a: &AppWindow, by_hand: bool) {
-    if !echo_core::net::ORIGINAL {
-        return; // HussEcho gets its new versions from Huss's own builds
+    if !echo_core::net::ORIGINAL && !can_self_update() {
+        return; // the copy Huss builds: nothing to load
     }
     let cur = version();
     if cur == "0.1.0" {
@@ -1055,6 +1073,9 @@ pub fn check_updates(a: &AppWindow, by_hand: bool) {
     let cur2 = cur.clone();
     crate::lib_net::bg(
         move || -> Result<Option<(serde_json::Value, Vec<(String, String)>)>, String> {
+            if !echo_core::net::ORIGINAL {
+                return Ok(crate::hussupd::ask(&cur2)?.map(|v| (v, vec![])));
+            }
             // + the anonymous memory / CPU averages since the last check + the PC's specs (perf.rs, specs.rs; "" when
             // switched off in Settings > App Settings)
             let mut url = format!("{}/update/{os}/x86_64/{cur2}{}", crate::lib_net::ec_api(), crate::perf::query());
@@ -1110,7 +1131,7 @@ pub fn check_updates(a: &AppWindow, by_hand: bool) {
                 lang_pack(l);
             }
             if let Some(f) = v.get("flags").and_then(|x| x.as_array()) {
-                crate::autoclip::set_flags(f.iter().filter_map(|x| x.as_str().map(String::from)).collect());
+                crate::flags::set_flags(f.iter().filter_map(|x| x.as_str().map(String::from)).collect());
                 crate::errsend::tell_last_crash();
             }
             // 8 Dec 2026: the Dev code isn't right (any more) - the admin page changed it. The server already answered
@@ -1270,10 +1291,10 @@ fn swap_appimage(f: &std::path::Path) -> Result<PathBuf, String> {
 }
 
 /// minisign check of the downloaded file against Echo's updater key (Tauri's .sig = base64 of the .minisig text)
-fn verify(file: &std::path::Path, sig_b64: &str) -> Result<(), String> {
+pub(crate) fn verify(file: &std::path::Path, sig_b64: &str) -> Result<(), String> {
     use base64::Engine;
     let b64 = base64::engine::general_purpose::STANDARD;
-    let pk_txt = String::from_utf8(b64.decode(UPDATER_PUBKEY).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let pk_txt = String::from_utf8(b64.decode(if echo_core::net::ORIGINAL { UPDATER_PUBKEY } else { crate::hussupd::PUBKEY }).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     let pk = minisign_verify::PublicKey::decode(&pk_txt).map_err(|e| e.to_string())?;
     let sig_txt = String::from_utf8(b64.decode(sig_b64.trim()).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     let sig = minisign_verify::Signature::decode(&sig_txt).map_err(|e| e.to_string())?;
@@ -1334,7 +1355,8 @@ pub fn run_update(f: &std::path::Path, quiet: bool) -> bool {
             return false;
         }
         crate::crashback::leaving();
-        if !quiet {
+        // HussEcho's installer closes nothing, it waits until this one has ended
+        if !quiet || !echo_core::net::ORIGINAL {
             let _ = slint::quit_event_loop();
             crate::popup::leave();
             std::process::exit(0);

@@ -18,6 +18,8 @@ pub struct Job {
     pub clip: PathBuf,
     pub echo_sheet: PathBuf,
     pub dur: f64,
+    /// another monitor's picture than the main one: which, and from when to when it has one
+    pub mon: Option<(usize, f64, f64)>,
 }
 
 pub struct Done {
@@ -231,11 +233,16 @@ fn make(job: &Job, out: &Path) -> Result<(), String> {
     // The last picture stands in up to the end. Of a long clip only whole pictures are read, and an imported one can have its last up to half a
     // minute before the end: the last places on the seek bar were black
     let tail = if d > 90.0 { 30 } else { 5 };
-    let vf = format!("tpad=stop_mode=clone:stop_duration={tail},fps={n}/{d:.3}:start_time=0,scale=320:180:force_original_aspect_ratio=decrease:flags=bilinear,pad=320:180:-1:-1,setsar=1,tile=10x6");
+    let (pic, black) = match job.mon {
+        // (fps puts its first picture everywhere before it)
+        Some((i, from, to)) => (format!("0:v:{i}"), format!("drawbox=t=fill:c=black:enable='lt(t,{from:.3})+gt(t,{:.3})',", to.min(d + 60.0))),
+        None => ("0:v:0".to_string(), String::new()),
+    };
+    let vf = format!("tpad=stop_mode=clone:stop_duration={tail},fps={n}/{d:.3}:start_time=0,scale=320:180:force_original_aspect_ratio=decrease:flags=bilinear,pad=320:180:-1:-1,setsar=1,{black}tile=10x6");
     let o = c
         .args(["-an", "-sn", "-dn", "-i"])
         .arg(&job.clip)
-        .args(["-map", "0:v:0", "-vf", &vf, "-frames:v", "1", "-q:v", "3"])
+        .args(["-map", &pic, "-vf", &vf, "-frames:v", "1", "-q:v", "3"])
         .arg(out)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -263,7 +270,7 @@ fn into_thumbs(job: &Job) -> Option<Result<(PathBuf, &'static str), String>> {
     let tmp = out.with_extension("part.jpg");
     std::fs::File::create(&tmp).ok()?;
     let old = own_cache_in(&std::env::temp_dir().join("echo-proto-sheets"), &job.clip);
-    let moved = fresh(&old, &job.clip) && std::fs::copy(&old, &tmp).is_ok();
+    let moved = job.mon.is_none() && fresh(&old, &job.clip) && std::fs::copy(&old, &tmp).is_ok();
     let made = if moved { Ok(()) } else { make(job, &tmp) };
     let r = made.and_then(|_| std::fs::rename(&tmp, out).map_err(|e| e.to_string()));
     let _ = std::fs::remove_file(&tmp);
@@ -278,6 +285,14 @@ fn into_thumbs(job: &Job) -> Option<Result<(PathBuf, &'static str), String>> {
         }
     }
     Some(r.map(|_| (out.clone(), if moved { "moved" } else { "made" })))
+}
+
+/// the seek pictures of another monitor of the clip, kept in the cache folder
+pub fn of_monitor(clip: &Path, i: usize, from: f64, to: f64, dur: f64) -> Option<Done> {
+    let mut name = clip.as_os_str().to_owned();
+    name.push(format!("#monitor{i}"));
+    let echo_sheet = own_cache(Path::new(&name));
+    Some(load(&Job { key: i, clip: clip.to_path_buf(), echo_sheet, dur, mon: Some((i, from, to)) })).filter(|d| d.px.is_some())
 }
 
 fn load(job: &Job) -> Done {
@@ -344,7 +359,7 @@ pub(crate) fn any_sheet_path(clip: &Path) -> PathBuf {
 
 /// the sheet of any video, made (and kept) like a clip's when there's none yet; on the caller's thread
 pub(crate) fn load_any(clip: &Path, dur: f64) -> Done {
-    load(&Job { key: 0, clip: clip.to_path_buf(), echo_sheet: any_sheet_path(clip), dur })
+    load(&Job { key: 0, clip: clip.to_path_buf(), echo_sheet: any_sheet_path(clip), dur, mon: None })
 }
 
 /// one worker: newest request first (older hover requests are dropped)
@@ -376,7 +391,7 @@ mod tests {
         let ok = Command::new(ff).args(["-v", "error", "-y", "-f", "lavfi", "-i", "color=white:s=160x90:r=10:d=119", "-c:v", "mpeg4", "-g", "250", "-sc_threshold", "1000000000"])
             .arg(&clip).status().unwrap().success();
         if ok {
-            make(&Job { key: 0, clip, echo_sheet: out.clone(), dur: 119.0 }, &out).unwrap();
+            make(&Job { key: 0, clip, echo_sheet: out.clone(), dur: 119.0, mon: None }, &out).unwrap();
             let img = image::open(&out).unwrap().to_luma8();
             let last = img.get_pixel(img.width() - img.width() / 20, img.height() - img.height() / 12).0[0];
             assert!(last > 200, "{last}");

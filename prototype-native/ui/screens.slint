@@ -1,13 +1,14 @@
 // The menu under the recording status in the title bar: Game or Desktop, and the monitors to record, on a map like the one in
 // Windows' display settings with a live picture in each box (screens.rs).
-import { T, MenuIn, HoverC } from "theme.slint";
+import { T, MenuIn, HoverC, Ic, Icon, SSwitch } from "theme.slint";
 import { EdgeLight } from "edgelight.slint";
 import { Tr } from "i18n.slint";
 import { MonBox, MonMap, Mons } from "mons.slint";
-import { PageRow } from "micmenu.slint";
+import { PageRow, MicIc } from "micmenu.slint";
+import { SSlider } from "settings.slint";
 
 // one monitor's quality; own-* = picked for it alone, not the main one's
-export struct MonSet { num: string, model: string, main: bool, on: bool, res: string, fps: string, mbps: string, own-res: bool, own-fps: bool, own-mbps: bool }
+export struct MonSet { at: int, num: string, model: string, main: bool, res: string, fps: string, mbps: string, own-res: bool, own-fps: bool, own-mbps: bool }
 export struct SetOpt { id: string, label: string, on: bool }
 
 export global Scr {
@@ -27,6 +28,135 @@ export global Scr {
     in-out property <[SetOpt]> opts;
     callback edit(int, string);
     callback choose(string);
+}
+
+// Record and the microphone (30 Dec 2026: they were two things of their own at the right end of the title bar)
+export global Rcd {
+    in-out property <bool> on;          // a long recording runs
+    in-out property <string> word: "Record";    // "Record" / "Starting…" / "Stop · 1:05" / "Saving…"
+    in-out property <string> time;      // "1:05"
+    in-out property <bool> paused;
+    in-out property <bool> can-pause;
+    in-out property <bool> auto;        // record whole games
+    in-out property <bool> mic;         // the microphone goes into clips at all (Settings > Audio)
+    in-out property <bool> mic-off;     // muted for now
+    in-out property <bool> ptt;
+    in-out property <float> vol: 1;
+    callback act(string);               // "long", "pause", "mic"
+    callback set(string, string);       // a setting and its value
+    callback set-vol(float);
+    // the switch: whether your voice is in the clips
+    public function flip-mic() {
+        if (!root.mic) {
+            root.mic = true;
+            root.set("mic", "true");
+            if (root.mic-off) { root.act("mic"); }
+        } else {
+            root.act("mic");
+        }
+    }
+}
+
+component RecRow inherits HorizontalLayout {
+    height: 38px;
+    spacing: 6px;
+    Rectangle {
+        horizontal-stretch: 1;
+        border-radius: T.r-m;
+        border-width: 1phx;
+        border-color: Rcd.on ? T.bad.with-alpha(0.55) : T.text.with-alpha(ta.has-hover ? 0.28 : 0.14);
+        background: Rcd.on ? T.bad.with-alpha(ta.has-hover ? 0.2 : 0.12) : T.text.with-alpha(ta.has-hover ? 0.10 : 0.05);
+        animate background, border-color { duration: T.fade; enabled: T.motion && !T.rgb-live; }
+        ta := TouchArea { mouse-cursor: pointer; clicked => { Rcd.act("long"); } }
+        HorizontalLayout {
+            alignment: center;
+            spacing: 9px;
+            Rectangle {
+                width: 10px;
+                Rectangle {
+                    y: (parent.height - 10px) / 2;
+                    width: 10px;
+                    height: 10px;
+                    border-radius: Rcd.on ? 2.5px : 5px;
+                    background: T.bad;
+                    animate border-radius { duration: 220ms; enabled: T.motion; }
+                }
+            }
+            Text { text: Tr.t(Rcd.word); font-size: T.fs-m; font-weight: 600 + T.fw; color: Rcd.on ? T.bad.mix(T.text, 0.7) : T.text; vertical-alignment: center; }
+        }
+    }
+    if Rcd.can-pause: Rectangle {
+        width: 120px;
+        border-radius: T.r-m;
+        border-width: 1phx;
+        border-color: T.text.with-alpha(pa.has-hover ? 0.28 : 0.14);
+        background: T.text.with-alpha(pa.has-hover ? 0.10 : 0.05);
+        pa := TouchArea { mouse-cursor: pointer; clicked => { Rcd.paused = !Rcd.paused; Rcd.act("pause"); } }
+        HorizontalLayout {
+            alignment: center;
+            spacing: 7px;
+            Rectangle { width: 14px; Icon { width: 14px; height: 14px; commands: Rcd.paused ? Ic.play : Ic.pause; stroke: T.text; } }
+            Text { text: Tr.t(Rcd.paused ? "Resume" : "Pause"); font-size: T.fs-m; font-weight: 600 + T.fw; color: T.text; vertical-alignment: center; }
+        }
+    }
+}
+
+// an icon, a word and a switch in one line; `extra` = room between the word and the switch
+component OnOff inherits Rectangle {
+    in property <string> icon;
+    in property <string> text;
+    in property <bool> on;
+    callback flip;
+    height: 32px;
+    border-radius: T.r-s;
+    HoverC { on: ta.has-hover; border-radius: parent.border-radius; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.flip(); } }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 6px;
+        spacing: 10px;
+        Rectangle { width: 16px; Icon { width: 16px; height: 16px; commands: root.icon; stroke: T.muted; } }
+        Text { text: root.text; font-size: T.fs-s; color: T.text; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+        @children
+        Rectangle { width: 40px; SSwitch { on: root.on; toggled(v) => { root.flip(); } } }
+    }
+}
+
+// the status in the title bar (30 Dec 2026): a button that opens the menu below, and says at a glance what is going on: recording or not,
+// how long a long recording runs, the microphone muted
+export component StatusBtn inherits Rectangle {
+    in property <bool> ok;
+    in property <string> text;
+    in property <length> most: 320px;   // a long state ends in …
+    callback clicked;
+    height: 36px;
+    width: min(l.preferred-width, root.most);
+    border-radius: T.r-m;
+    border-width: 1phx;
+    border-color: Rcd.on ? T.bad.with-alpha(0.55) : T.text.with-alpha(ta.has-hover ? 0.28 : 0.14);
+    background: T.text.with-alpha(ta.has-hover ? 0.09 : 0.05);
+    animate background, border-color { duration: T.fade; enabled: T.motion && !T.rgb-live; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    l := HorizontalLayout {
+        padding-left: 13px;
+        padding-right: 11px;
+        spacing: 9px;
+        Rectangle {
+            width: 8px;
+            Rectangle { y: (parent.height - 8px) / 2; width: 8px; height: 8px; border-radius: 4px; background: root.ok ? T.ok : T.bad; }
+        }
+        Text { text: root.text; font-size: T.fs-s; color: T.text; vertical-alignment: center; overflow: elide; min-width: 0px; }
+        if Rcd.on && Rcd.time != "": HorizontalLayout {
+            spacing: 6px;
+            Rectangle {
+                width: 9px;
+                Rectangle { y: (parent.height - 9px) / 2; width: 9px; height: 9px; border-radius: 2.5px; background: T.bad; opacity: T.blink && !Rcd.paused ? 0.3 : 1; }
+            }
+            Text { text: Rcd.time; font-size: T.fs-s; font-weight: 600 + T.fw; color: T.bad.mix(T.text, 0.7); vertical-alignment: center; }
+        }
+        if Rcd.mic && Rcd.mic-off: Rectangle { width: 16px; Icon { width: 16px; height: 16px; commands: MicIc.off; stroke: T.bad; } }
+        Rectangle { width: 12px; Icon { width: 12px; height: 12px; stroke-width: 2px; commands: Ic.down; stroke: T.muted; } }
+    }
 }
 
 component Val inherits Rectangle {
@@ -67,7 +197,6 @@ component SetRow inherits HorizontalLayout {
     in property <int> i;
     height: 28px;
     spacing: 5px;
-    opacity: root.s.on ? 1 : 0.4;
     Rectangle {
         width: 22px;
         Rectangle {
@@ -80,9 +209,9 @@ component SetRow inherits HorizontalLayout {
         }
     }
     Text { text: root.s.model; font-size: T.fs-s; color: T.muted; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; min-width: 20px; }
-    Val { width: 62px; text: Tr.t(root.s.res); own: root.s.own-res || root.s.main; enabled: root.s.on; open: Scr.open == root.i && Scr.what == "res"; clicked => { Scr.edit(root.i, "res"); } }
-    Val { width: 66px; text: root.s.fps; own: root.s.own-fps || root.s.main; enabled: root.s.on; open: Scr.open == root.i && Scr.what == "fps"; clicked => { Scr.edit(root.i, "fps"); } }
-    Val { width: 74px; text: root.s.mbps; own: root.s.own-mbps || root.s.main; enabled: root.s.on; open: Scr.open == root.i && Scr.what == "mbps"; clicked => { Scr.edit(root.i, "mbps"); } }
+    Val { width: 62px; text: Tr.t(root.s.res); own: root.s.own-res || root.s.main; enabled: true; open: Scr.open == root.i && Scr.what == "res"; clicked => { Scr.edit(root.i, "res"); } }
+    Val { width: 66px; text: root.s.fps; own: root.s.own-fps || root.s.main; enabled: true; open: Scr.open == root.i && Scr.what == "fps"; clicked => { Scr.edit(root.i, "fps"); } }
+    Val { width: 74px; text: root.s.mbps; own: root.s.own-mbps || root.s.main; enabled: true; open: Scr.open == root.i && Scr.what == "mbps"; clicked => { Scr.edit(root.i, "mbps"); } }
 }
 
 component Tab inherits Rectangle {
@@ -112,7 +241,7 @@ export component ScreensMenu inherits MenuIn {
     // rows at the bottom stay in the window
     in property <length> room: 2000px;
     property <length> map-full: Scr.used-h * 360px / Mons.map-w;
-    property <length> over: 408px + root.map-full + (Scr.sets.length - 3) * 34px - root.room;
+    property <length> over: 577px + root.map-full + (Scr.sets.length - 3) * 34px - root.room;
     property <bool> low: root.over > 0px;
     width: 380px;
     height: vl.preferred-height;
@@ -131,6 +260,32 @@ export component ScreensMenu inherits MenuIn {
     vl := VerticalLayout {
         padding: 10px;
         spacing: 10px;
+        RecRow { }
+        VerticalLayout {
+            spacing: 2px;
+            OnOff {
+                icon: Rcd.mic && !Rcd.mic-off ? MicIc.mic : MicIc.off;
+                text: Tr.t("Mic");
+                on: Rcd.mic && !Rcd.mic-off;
+                flip => { Rcd.flip-mic(); }
+                if Rcd.mic: Rectangle {
+                    width: 170px;
+                    mvs := SSlider {
+                        x: 0;
+                        track: 124px;
+                        value: Rcd.vol;
+                        lo: 0;
+                        hi: 2;
+                        step: 0.05;
+                        commit(v) => { Rcd.set-vol(v); }
+                    }
+                    Text { x: 130px; width: 40px; text: Math.round(mvs.v * 100) + "%"; font-size: T.fs-s; color: T.muted; horizontal-alignment: right; vertical-alignment: center; }
+                }
+            }
+            if !root.low && Rcd.mic: OnOff { icon: MicIc.keys; text: Tr.t("Push-to-talk"); on: Rcd.ptt; flip => { Rcd.ptt = !Rcd.ptt; Rcd.set("push_to_talk", Rcd.ptt ? "true" : "false"); } }
+            if !root.low: OnOff { icon: MicIc.games; text: Tr.t("Record whole games"); on: Rcd.auto; flip => { Rcd.auto = !Rcd.auto; Rcd.set("auto_record", Rcd.auto ? "true" : "false"); } }
+        }
+        Rectangle { height: 1phx; background: T.line; }
         Rectangle {
             height: 38px;
             border-radius: T.r-s + 3px;
@@ -153,11 +308,11 @@ export component ScreensMenu inherits MenuIn {
         Rectangle {
             height: mm.height;
             mm := MonMap {
-                width: root.low ? 360px * clamp((root.map-full - root.over + 62px) / root.map-full, 0.45, 1) : 360px;
+                width: root.low ? 360px * clamp((root.map-full - root.over + 126px) / root.map-full, 0.45, 1) : 360px;
                 boxes: Scr.boxes;
                 used-h: Scr.used-h;
-                tick-only: true;
-                picked(i, add) => { Scr.tick(i); }
+                tick: true;
+                picked(i) => { Scr.tick(i); }
                 renumber(i) => { Scr.renumber(i); }
             }
         }
@@ -171,7 +326,7 @@ export component ScreensMenu inherits MenuIn {
         VerticalLayout {
             spacing: 6px;
             Text { text: Tr.t("Quality"); font-size: T.fs-s; font-weight: 600 + T.fw; color: T.text; }
-            for s[i] in Scr.sets: SetRow { s: s; i: i; }
+            for s in Scr.sets: SetRow { s: s; i: s.at; }
             // always as high, so the menu keeps its size while a value is picked
             Rectangle {
                 height: 34px;

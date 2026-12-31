@@ -54,9 +54,9 @@ fn run_ff(ff: &Path, args: &[&str], input: &Path, tail: &[&str], out: &Path) -> 
 }
 
 /// The same input as the preview, ready for the still or GIF filter.
-fn view_input(pick: Option<&crate::pl_mons::Pick>) -> String {
+fn view_input(pick: Option<&crate::pl_mons::Pick>, a: f64, b: f64) -> String {
     match pick {
-        Some(p) if p.one().is_none() => format!("{};[vo]", p.ff_graph()),
+        Some(p) if !p.copies(a, b) => format!("{};[vo]", p.ff_graph(a, b)),
         _ => format!("[0:v:{}]", pick.and_then(|p| p.one()).unwrap_or(0)),
     }
 }
@@ -64,8 +64,8 @@ fn view_input(pick: Option<&crate::pl_mons::Pick>) -> String {
 #[test]
 fn a_still_uses_the_chosen_video() {
     let pick = crate::pl_mons::Pick { mons: vec![], on: vec![2] };
-    assert_eq!(view_input(None), "[0:v:0]");
-    assert_eq!(view_input(Some(&pick)), "[0:v:2]");
+    assert_eq!(view_input(None, 0.0, 9.0), "[0:v:0]");
+    assert_eq!(view_input(Some(&pick), 0.0, 9.0), "[0:v:2]");
 }
 
 /// run_ff with ffmpeg's progress: `tick` gets the seconds of output written so far (-progress on stdout). The errors
@@ -189,13 +189,13 @@ pub fn make(ff: &Path, src: &Path, out: &Path, cut: &Trim, tick: &dyn Fn(f64)) -
     };
     let Some(pick) = &cut.pick else { return plain(src, 0.0, cut.dur, cut.whole(), tick) };
     // the monitors first: one is copied and trimmed after it, several are made into one picture of the part that stays
-    let one = pick.one().is_some();
+    let one = pick.copies(cut.s0, cut.s1);
     let (a, b) = if one || cut.whole() { (0.0, cut.dur) } else { (cut.s0, cut.s1) };
     let whole = if one { cut.whole() } else { !cut.has_cuts() };
     let last = whole && cut.sound.is_none();
     let share = if last { 1.0 } else if one { 0.2 } else { 0.7 };
     let mid = out.with_extension(format!("mons.{}", out.extension().unwrap_or_default().to_string_lossy()));
-    let r = crate::pl_mons::save(ff, src, pick, (a, b), cut.dur, &mid, &|t| tick(t * share)).and_then(|()| {
+    let r = crate::pl_mons::save_as(ff, src, pick, (a, b), cut.dur, &mid, one, &|t| tick(t * share)).and_then(|()| {
         if last {
             std::fs::rename(&mid, out).map_err(|e| e.to_string())
         } else {
@@ -503,7 +503,10 @@ pub fn act(a: &AppWindow, p: &Rc<RefCell<Player>>, clip: &Path, thumbs: &Path, w
         crate::cloud::when_free(a, vec![place.rel()], "", move |a| if a.get_player_open() { a.global::<Play>().invoke_act(what.as_str().into()) });
         return true;
     }
-    let view = view_input(crate::pl_mons::wanted(&src).as_ref());
+    let view = {
+        let (a, b) = if what == "gif" { (s0, s1.min(s0 + 30.0)) } else { (pos, pos) };
+        view_input(crate::pl_mons::wanted(&src).as_ref(), a, b)
+    };
     match what {
         // P: the frame as a PNG in <clips>/Screenshots, also on the clipboard (Echo's frame_png command)
         "frame" => job(a, place.hold(), "Saving the frame…", move || {
@@ -681,7 +684,7 @@ impl Trim {
     }
     /// the text on the progress box
     pub fn doing(&self) -> &'static str {
-        if self.has_cuts() || self.pick.as_ref().is_some_and(|p| p.one().is_none()) { "Saving (making the video anew)…" } else { "Saving…" }
+        if self.has_cuts() || self.pick.as_ref().is_some_and(|p| !p.copies(self.s0, self.s1)) { "Saving (making the video anew)…" } else { "Saving…" }
     }
     pub fn has_cuts(&self) -> bool {
         self.keep.len() != 1 || (self.keep[0].0 - self.s0).abs() > 1e-3 || (self.keep[0].1 - self.s1).abs() > 1e-3

@@ -52,28 +52,101 @@ pub fn on_this_pc(l: &LibModel) -> u64 {
 /// the value Echo started with until a restart)
 pub static CAP_GB: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// the clips folder's drive: (free, size) in bytes and when that was read. (0, 0) = not known yet
+static DRIVE: std::sync::Mutex<(u64, u64, Option<std::time::Instant>)> = std::sync::Mutex::new((0, 0, None));
+
+/// Free and full size of the clips folder's drive as last read. A worker reads it again when that is 10 s old (a sleeping or network
+/// drive takes its time to answer) and puts the new numbers in the window.
+pub fn drive() -> (u64, u64) {
+    let now = std::time::Instant::now();
+    let mut d = DRIVE.lock().unwrap_or_else(|e| e.into_inner());
+    if d.2.is_none_or(|t| now.duration_since(t).as_secs() >= 10) {
+        if let Some(l) = lib() {
+            d.2 = Some(now);
+            let dir = l.thumbs_dir.clone();
+            let _ = std::thread::Builder::new().spawn(move || {
+                let n = crate::lib_import::disk(dir.parent().unwrap_or(&dir));
+                let was = {
+                    let mut d = DRIVE.lock().unwrap_or_else(|e| e.into_inner());
+                    let was = (d.0, d.1);
+                    (d.0, d.1) = n;
+                    was
+                };
+                if was != n {
+                    let _ = slint::invoke_from_event_loop(|| {
+                        if let Some(a) = crate::UI.with(|u| u.borrow().as_ref().and_then(|w| w.upgrade())) {
+                            meter(&a);
+                        }
+                    });
+                }
+            });
+        }
+    }
+    (d.0, d.1)
+}
+
+/// what the storage bar says
+#[derive(Debug, PartialEq)]
+struct Meter {
+    /// how full the bar is, and how much of that the clips are
+    frac: f32,
+    part: f32,
+    right: String,
+    warn: bool,
+}
+
+/// The bar is the whole drive, the clips a part of it. With a Storage limit it's that limit instead: the clips never get past it.
+/// Orange only when the drive itself runs out of room.
+fn meter_of(clips: u64, cap: u64, free: u64, size: u64) -> Meter {
+    let of = |a: u64, b: u64| if b == 0 { 0.0 } else { (a as f64 / b as f64).clamp(0.0, 1.0) as f32 };
+    const GB: u64 = echo_core::storagecap::GB;
+    let warn = size > 0 && free < (size / 20).clamp(10 * GB, 50 * GB);
+    if cap > 0 && !warn {
+        return Meter { frac: of(clips, cap), part: of(clips, cap), right: format!("of {}", library::fmt_size(cap)), warn };
+    }
+    Meter { frac: of(size.saturating_sub(free), size), part: of(clips, size), right: if size > 0 { format!("{} free", library::fmt_size(free)) } else { String::new() }, warn }
+}
+
+/// the storage bar in the sidebar, its panel and the Storage window
+pub fn meter(a: &AppWindow) {
+    let Some(l) = lib() else { return };
+    let (clips, (free, size)) = (on_this_pc(&l), drive());
+    let cap = CAP_GB.load(std::sync::atomic::Ordering::Relaxed) * echo_core::storagecap::GB;
+    let m = meter_of(clips, cap, free, size);
+    let some = |b: u64| if size > 0 { library::fmt_size(b) } else { String::new() };
+    a.set_storage_used(library::fmt_size(clips).into());
+    a.set_storage_right(m.right.into());
+    a.set_storage_frac(m.frac);
+    a.set_storage_part(m.part);
+    a.set_storage_warn(m.warn);
+    a.set_storage_free(some(free).into());
+    a.set_storage_rest(some(size.saturating_sub(free).saturating_sub(clips)).into());
+    a.set_local_limit(if cap > 0 { library::fmt_size(cap) } else { String::new() }.into());
+}
+
 /// the places row: This PC, then every connected cloud (Echo Cloud can be managed here, the others only looked at)
 pub fn places(a: &AppWindow) {
-    let cap = a.get_storage_cap().to_string();
+    meter(a);
+    let limit = a.get_local_limit();
+    let free = a.get_storage_free();
     let mut v = vec![EcmPlace {
         key: "pc".into(),
         name: "This PC".into(),
-        used: if cap.starts_with("of ") { format!("{} {cap}", a.get_storage_used()) } else { format!("{} used", a.get_storage_used()) }.into(),
-        frac: a.get_storage_frac().clamp(0.0, 1.0),
+        used: if limit.is_empty() { format!("{} used", a.get_storage_used()) } else { format!("{} of {limit}", a.get_storage_used()) }.into(),
+        frac: a.get_storage_frac(),
+        part: a.get_storage_part(),
+        warn: a.get_storage_warn(),
         view_only: false,
-        note: match lib().map(|l| crate::lib_import::disk_free(&l.thumbs_dir)).unwrap_or(0) {
-            0 => "".into(),
-            free => format!("{} free", library::fmt_size(free)).into(),
-        },
+        note: if free.is_empty() { free } else { format!("{free} free").into() },
     }];
     for c in a.get_cloud_uses().iter() {
         let ec = c.name == "Echo Cloud";
-        v.push(EcmPlace { key: if ec { "ec".into() } else { c.name.clone() }, name: c.name.clone(), used: c.text.clone(), frac: c.frac.clamp(0.0, 1.0), view_only: !ec, note: if ec { "" } else { "view only" }.into() });
+        v.push(EcmPlace { key: if ec { "ec".into() } else { c.name.clone() }, name: c.name.clone(), used: c.text.clone(), frac: c.frac.clamp(0.0, 1.0), part: c.frac.clamp(0.0, 1.0), warn: c.frac >= 0.9, view_only: !ec, note: if ec { "" } else { "view only" }.into() });
     }
     if let Some(t) = crate::cloud::space_test() {
         for c in t["places"].as_array().into_iter().flatten() {
             let (s, view_only) = (|k: &str| c[k].as_str().unwrap_or(""), c["key"] != "ec");
-            v.push(EcmPlace { key: s("key").into(), name: s("name").into(), used: s("used").into(), frac: c["frac"].as_f64().unwrap_or(0.0) as f32, view_only, note: if view_only { "view only" } else { "" }.into() });
+            v.push(EcmPlace { key: s("key").into(), name: s("name").into(), used: s("used").into(), frac: c["frac"].as_f64().unwrap_or(0.0) as f32, part: c["frac"].as_f64().unwrap_or(0.0) as f32, warn: false, view_only, note: if view_only { "view only" } else { "" }.into() });
         }
     }
     a.global::<Ecm>().set_places(ModelRc::new(VecModel::from(v)));
@@ -789,9 +862,7 @@ pub fn wire(app: &AppWindow) {
                 crate::toast(&a, "Echo can't find this clip in your library yet - try again in a moment.".to_string());
                 return;
             };
-            let pl = a.global::<crate::Play>();
-            pl.set_inline(false);
-            pl.set_inline_active(false);
+
             PV.with(|p| *p.borrow_mut() = Some(row_key(&r)));
             e.set_pv_row(i);
             crate::cloud_live::play_idx(idx);
@@ -826,4 +897,28 @@ pub fn usage(lib: &crate::library::LibModel) -> (Vec<(String, u64)>, u64) {
     }
     let total = usage.iter().map(|x| x.1).sum();
     (usage, total)
+}
+
+#[cfg(test)]
+mod meter_tests {
+    use super::*;
+    const GB: u64 = echo_core::storagecap::GB;
+
+    #[test]
+    fn the_bar_is_the_whole_drive() {
+        // a 3.6 TB drive with 350 GB of clips and little else: far from full, however many clips
+        let m = meter_of(350 * GB, 0, 3388 * GB, 3726 * GB);
+        assert!(!m.warn && m.frac < 0.1 && m.part > 0.08 && m.right == "3.3 TB free", "{m:?}");
+        // nearly full
+        assert!(meter_of(350 * GB, 0, 20 * GB, 3726 * GB).warn && meter_of(5 * GB, 0, 9 * GB, 100 * GB).warn);
+        // not read yet: an empty bar, no warning
+        assert_eq!(meter_of(5 * GB, 0, 0, 0), Meter { frac: 0.0, part: 0.0, right: String::new(), warn: false });
+    }
+
+    #[test]
+    fn with_a_limit_the_bar_is_the_limit_until_the_drive_is_full() {
+        let m = meter_of(350 * GB, 500 * GB, 3388 * GB, 3726 * GB);
+        assert_eq!((m.frac, m.right.as_str(), m.warn), (0.7, "of 500 GB", false));
+        assert!(meter_of(350 * GB, 500 * GB, 5 * GB, 3726 * GB).right.ends_with("free"));
+    }
 }

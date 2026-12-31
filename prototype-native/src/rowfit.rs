@@ -5,7 +5,10 @@ use slint::ComponentHandle;
 /// the narrowest card, the space between two, and what of the window isn't the list (sidebar, edges, scroll bar)
 const CARD: f32 = 245.0;
 const GAP: f32 = 22.0;
-const REST: f32 = 264.0 + 56.0 + 8.0;
+const REST: f32 = SIDE + 56.0 + 8.0;
+const SIDE: f32 = 264.0;
+/// the sidebar with only its icons
+const SLIM: f32 = 70.0;
 
 /// how many fit in a window this many points wide
 fn fit(wide: f32) -> i32 {
@@ -14,14 +17,14 @@ fn fit(wide: f32) -> i32 {
 
 /// the line under the setting
 pub fn hint(picked: &str) -> String {
-    let wide = crate::UI.with(|u| u.borrow().as_ref().and_then(|w| w.upgrade())).map(|a| a.window().size().width as f32 / a.window().scale_factor());
+    let wide = crate::UI.with(|u| u.borrow().as_ref().and_then(|w| w.upgrade())).map(|a| a.window().size().width as f32 / a.window().scale_factor() + if a.get_names_off() { SIDE - SLIM } else { 0.0 });
     say(picked, wide.filter(|w| *w > 0.0))
 }
 fn say(picked: &str, wide: Option<f32>) -> String {
     let n: i32 = picked.parse().unwrap_or(4);
     if wide.is_some_and(|w| fit(w) < n) {
         // no number: this text is made when the page is, not again on every resize
-        return format!("{n} clips don't fit next to each other in this window. Make it bigger, or pick a smaller size for Echo above.");
+        return format!("{n} clips don't fit next to each other in this window. Make it bigger, or pick a smaller size for Echo below.");
     }
     if n == 4 { "The default. Fewer fit when the window is narrow.".into() } else { format!("Up to {n} clips across. Fewer fit when the window is narrow.") }
 }
@@ -42,7 +45,7 @@ mod tests {
     #[test]
     fn the_list_counts_the_same_way() {
         let s = include_str!("../ui/app.slint");
-        for x in ["property <length> avail: self.width - 56px - 8px;", "clamp(floor((self.avail + self.gap) / (245px + self.gap)), 1, Lib.cols-max)", "root.list-view ? 8px : 22px", "width: root.width - 264px;"] {
+        for x in ["property <length> avail: self.width - 56px - 8px;", "clamp(floor((self.avail + self.gap) / (245px + self.gap)), 1, Lib.cols-max)", "root.list-view ? 8px : 22px", "property <length> rail-w: root.slim ? 70px : 264px;", "width: root.width - root.rail-w;"] {
             assert!(s.contains(x), "{x}");
         }
     }

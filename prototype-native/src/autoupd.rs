@@ -29,7 +29,8 @@ fn unix() -> u64 {
 }
 
 pub fn enabled() -> bool {
-    crate::lib_fx::ui_get("auto_update").as_bool() != Some(false)
+    // HussEcho asks first: off unless switched on
+    crate::lib_fx::ui_get("auto_update").as_bool().unwrap_or(echo_core::net::ORIGINAL)
 }
 
 /// S.set hook (main.rs): true = it was ours
@@ -37,7 +38,7 @@ pub fn set(key: &str, val: &str) -> bool {
     if key != "auto_update" {
         return false;
     }
-    crate::lib_fx::ui_set("auto_update", if val == "true" { serde_json::Value::Null } else { json!(false) });
+    crate::lib_fx::ui_set("auto_update", if (val == "true") == echo_core::net::ORIGINAL { serde_json::Value::Null } else { json!(val == "true") });
     true
 }
 
@@ -97,7 +98,10 @@ pub fn start(app: &AppWindow) {
     }
     // not right at the start: the installer that started this Echo may still be closing
     slint::Timer::single_shot(Duration::from_secs(15 * 60), || crate::lib_net::bg(crate::setup::clear_old_downloads, |_| ()));
-    slint::Timer::single_shot(Duration::from_secs(90), || crate::lib_net::bg(crate::updrun::tidy, |_| ()));
+    // (HussEcho's installer writes over the old files, nothing lies next to them)
+    if echo_core::net::ORIGINAL {
+        slint::Timer::single_shot(Duration::from_secs(90), || crate::lib_net::bg(crate::updrun::tidy, |_| ()));
+    }
     let w = app.as_weak();
     let t = slint::Timer::default();
     t.start(slint::TimerMode::Repeated, Duration::from_secs(60), move || {

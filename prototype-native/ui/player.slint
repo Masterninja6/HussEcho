@@ -6,7 +6,7 @@
 import { NavArrow } from "navarrow.slint";
 import { Cm, CloudMenuBody } from "cloud.slint";
 import { BarFit } from "barfit.slint"; import { SoundBtn } from "tracks.slint"; import { MonView, MonBtn, Mons } from "mons.slint";
-import { T, MenuIn, Twice, Ic, Icon, Tip, TipArea, PopTip, IconBtn, Btn, Kbd, CopyMenuBody, MenuRow } from "theme.slint";
+import { T, MenuIn, Twice, Ic, Icon, Tip, TipArea, PopTip, IconBtn, Btn, Kbd, CopyMenuBody, CopyCfg, MenuRow } from "theme.slint";
 import { CopyFitRows } from "copyfit.slint";
 import { OverStill } from "over.slint"; // still picture while a menu covers the video
 import { Focus } from "focus.slint";
@@ -73,15 +73,11 @@ export global Play {
     in-out property <bool> overlay-ok: true;   // controls may be drawn over the video (false: Windows window mode)
     in-out property <bool> pv-mpv;            // Windows flip model: mpv draws the seek preview over the video (normal view)
     in-out property <bool> mpv-osd;           // fullscreen controls are drawn by mpv (Slint's stay invisible, for the mouse)
-    // 11 Nov 2026: the clip plays INSIDE Home's picture (video + strip + bar there; no dim, top row, side card or
-    // arrows); fullscreen works as usual and comes back to Home
-    in-out property <bool> inline;
-    // 12 Nov 2026: Home's clip sits loaded + paused in its picture; true once it's played there (Esc / a click
-    // outside: back to paused at Home's frame). Until then Home keeps its own keys.
-    in-out property <bool> inline-active;
     in-out property <bool> ui-on: true;     // fullscreen: strip + controls visible (Rust cuts them out of the video window)
     in-out property <float> speed: 1;       // playback speed (the bar's SPEED menu, 11 Nov 2026)
     in-out property <float> speed-pos: 0.6242;  // where the speed sits on the menu's ticks, 0..1 (1× = 0.62; speed.rs)
+    in-out property <bool> fast;            // Space / the left button is held: 2x until it's let go
+    callback hold-fast(bool);
     in-out property <int> speed-text-seq;   // +1 = the menu's box shows the speed again (a typed value was no good)
     callback close();
     callback toggle-pause();
@@ -476,7 +472,7 @@ component SpeedTxt inherits Rectangle {
     st := HorizontalLayout {
         alignment: center;
         spacing: 6px;
-        if root.bar > 390px + root.words: Text {
+        if root.bar > 412px + root.words: Text {
             text: Tr.t("SPEED");
             font-size: T.fs-xs;
             font-weight: 600 + T.fw;
@@ -505,9 +501,9 @@ component SpeedTxt inherits Rectangle {
         }
     }
 }
-// "VOL" label - a click mutes / unmutes ("MUTED" while muted)
+// the speaker: a click mutes / unmutes
 export component VolLbl inherits Rectangle {
-    width: t.preferred-width + 8px;
+    width: 30px;
     height: 34px;
     ta := TouchArea {
         mouse-cursor: pointer;
@@ -517,56 +513,52 @@ export component VolLbl inherits Rectangle {
         text: Tr.t(Play.muted ? "Unmute (M)" : "Mute (M)");
         hover: ta.has-hover;
     }
-    t := Text {
-        x: 4px;
-        text: Tr.t(Play.muted ? "MUTED" : "VOL");
-        font-size: T.fs-xs;
-        font-weight: 600 + T.fw;
-        letter-spacing: 1.4px;
-        color: Play.muted ? T.accent2 : ta.has-hover ? (Play.full ? #ffffff : T.text) : (Play.full ? #bbbbbb : T.muted);
-        vertical-alignment: center;
+    Icon {
+        x: 6px;
+        y: (parent.height - self.height) / 2;
+        width: 18px;
+        height: 18px;
+        commands: Play.muted ? Ic.mute : Ic.vol;
+        stroke: ta.has-hover ? (Play.full ? #ffffff : T.text) : (Play.full ? #ffffff : T.text).with-alpha(0.8);
     }
 }
 
-// "VOL" (click = mute), then 10 slanted ticks: a click or a drag sets the volume where the mouse is
-// (fine, not whole ticks: the last lit tick fills partly). Muted: the level stays faint.
-// 7 Dec 2026: a click on the ticks used to mute; every other player sets the volume there.
-export component VolTicks inherits Rectangle {
-    width: 10 * 7px + 1px;
+// the volume: a line with a knob, a click or a drag sets it where the mouse is. Muted: the level stays, grey
+// (30 Dec 2026: it was ten slanted ticks). In a fullscreen clip mpv draws it: osd.rs has the same places
+export component VolBar inherits Rectangle {
+    width: 92px;
     property <color> fg: Play.full ? #ffffff : T.text;
     property <bool> hot: vta.has-hover || vta.pressed;
-    for i in 10: Path {
-        x: i * 7px;
-        y: (parent.height - 12px) / 2;
-        width: 7.9px;
-        height: 12px;
-        viewbox-width: 7.9;
-        viewbox-height: 12;
-        commands: "M3.9 0H7.9L4 12H0Z";
-        fill: root.fg.with-alpha(0.18);
-        stroke-width: 0px;
-    }
-    // the lit part: the same ticks, cut at the volume
+    property <length> room: self.width - 12px;
     Rectangle {
-        x: 0;
-        width: root.width * Play.volume;
-        clip: true;
-        for i in 10: Path {
-            x: i * 7px;
-            y: (parent.height - 12px) / 2;
-            width: 7.9px;
-            height: 12px;
-            viewbox-width: 7.9;
-            viewbox-height: 12;
-            commands: "M3.9 0H7.9L4 12H0Z";
-            fill: Play.muted ? root.fg.with-alpha(0.32) : root.fg.with-alpha(root.hot ? 1 : 0.92);
-            stroke-width: 0px;
+        x: 6px;
+        y: (parent.height - self.height) / 2;
+        width: root.room;
+        height: 4px;
+        border-radius: 2px;
+        background: root.fg.with-alpha(0.2);
+        Rectangle {
+            x: 0;
+            width: parent.width * Play.volume;
+            border-radius: 2px;
+            background: Play.muted ? root.fg.with-alpha(0.4) : T.accent;
         }
+    }
+    Rectangle {
+        x: 6px + root.room * Play.volume - self.width / 2;
+        y: (parent.height - self.height) / 2;
+        width: root.hot ? 14px : 12px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: Play.muted ? #b4b4bc : #ffffff;
+        drop-shadow-blur: 3px;
+        drop-shadow-color: #00000066;
+        animate width { duration: 100ms; enabled: T.motion; }
     }
     vta := TouchArea {
         mouse-cursor: pointer;
         function at(px: length) {
-            Play.volume = clamp(px / self.width, 0, 1);
+            Play.volume = clamp((px - 6px) / root.room, 0, 1);
             Play.muted = false;
             Play.set-volume(Play.volume, false);
         }
@@ -730,10 +722,10 @@ export component PanelBtn inherits Rectangle {
     border-bottom-left-radius: root.part == "right" ? 0px : T.r-m;
     border-top-right-radius: root.part == "left" ? 0px : T.r-m;
     border-bottom-right-radius: root.part == "left" ? 0px : T.r-m;
-    background: root.primary ? (ta.pressed ? T.accent.darker(0.12) : ta.has-hover ? T.accent2 : T.accent) : (ta.pressed ? T.text.with-alpha(0.14) : ta.has-hover ? T.text.with-alpha(0.11) : T.text.with-alpha(0.07));
+    background: root.primary ? (ta.pressed ? T.btn.darker(0.12) : ta.has-hover ? T.btn.mix(T.on-btn, 0.86) : T.btn) : (ta.pressed ? T.text.with-alpha(0.14) : ta.has-hover ? T.text.with-alpha(0.11) : T.text.with-alpha(0.07));
     animate background { duration: 100ms; enabled: T.motion; }
     // the two parts of a split button touch: a light line between them like on Home, no gap to the dark behind
-    if root.part == "right": Rectangle { x: 0; width: 1phx; height: 100%; background: T.on-accent.with-alpha(0.28); }
+    if root.part == "right": Rectangle { x: 0; width: 1phx; height: 100%; background: T.on-btn.with-alpha(0.28); }
     ta := TouchArea {
         mouse-cursor: pointer;
         pointer-event(e) => {
@@ -760,7 +752,7 @@ export component PanelBtn inherits Rectangle {
         width: 15px;
         height: 15px;
         commands: root.icon;
-        stroke: root.primary ? T.on-accent : T.text;
+        stroke: root.primary ? T.on-btn : T.text;
     }
     if root.text != "": Text {
         x: root.left + (root.pic ? 21px : 0px);
@@ -769,9 +761,76 @@ export component PanelBtn inherits Rectangle {
         text: root.text;
         font-size: T.fs-s;
         font-weight: 600 + T.fw;
-        color: root.primary ? T.on-accent : T.text;
+        color: root.primary ? T.on-btn : T.text;
         vertical-alignment: center;
         overflow: elide;
+    }
+}
+// Copy (30 Dec 2026): one button, split in the middle. Left: the clip as it is, with its real size. Right: small enough for Discord, for
+// the plan picked under the arrow; it keeps that one. Each half copies with one press
+component CopyHalf inherits Rectangle {
+    in property <string> text;
+    in property <string> sub;
+    in property <string> tip;
+    in property <bool> right;
+    callback clicked;
+    callback more;
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    clip: true;
+    border-top-left-radius: root.right ? 0px : T.r-m;
+    border-bottom-left-radius: root.right ? 0px : T.r-m;
+    border-top-right-radius: root.right ? T.r-m : 0px;
+    border-bottom-right-radius: root.right ? T.r-m : 0px;
+    background: ta.pressed ? T.btn.darker(0.12) : ta.has-hover ? T.btn.mix(T.on-btn, 0.86) : T.btn;
+    animate background { duration: 100ms; enabled: T.motion; }
+    ta := TouchArea {
+        width: root.right ? parent.width - 28px : parent.width;
+        x: 0;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+        pointer-event(e) => { if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) { root.more(); } }
+    }
+    TipArea { text: root.tip; hover: ta.has-hover; }
+    VerticalLayout {
+        x: 0;
+        width: ta.width;
+        alignment: center;
+        padding-left: 9px;
+        padding-right: root.right ? 2px : 9px;
+        spacing: 1px;
+        Text { text: root.text; font-size: T.fs-s; font-weight: 650 + T.fw; color: T.on-btn; horizontal-alignment: center; overflow: elide; }
+        Text { text: root.sub; font-size: T.fs-xs; color: T.on-btn.with-alpha(0.82); horizontal-alignment: center; overflow: elide; }
+    }
+    if root.right: Rectangle {
+        x: parent.width - 28px;
+        width: 28px;
+        background: mo.pressed ? T.on-btn.with-alpha(0.22) : mo.has-hover ? T.on-btn.with-alpha(0.14) : transparent;
+        mo := TouchArea { mouse-cursor: pointer; clicked => { root.more(); } }
+        TipArea { text: Tr.t("Other sizes"); hover: mo.has-hover; }
+        Icon { width: 14px; height: 14px; commands: Ic.down; stroke: T.on-btn; }
+    }
+    if root.right: Rectangle { x: 0; width: 1px; y: 8px; height: parent.height - 16px; background: T.on-btn.with-alpha(0.35); }
+}
+component CopySplit inherits HorizontalLayout {
+    callback more;
+    height: 46px;
+    spacing: 0px;
+    CopyHalf {
+        text: Tr.t("Copy");
+        sub: Mons.copy-size != "" ? (Mons.copy-about ? "≤ " : "") + Mons.copy-size : Play.size-text;
+        tip: Tr.t("Copy the clip as it is");
+        clicked => { Play.act("copy:full"); }
+        more => { root.more(); }
+    }
+    CopyHalf {
+        right: true;
+        text: CopyCfg.discord == "nitro" ? "Discord Nitro" : CopyCfg.discord == "basic" ? "Nitro Basic" : "Discord";
+        sub: CopyCfg.discord-size;
+        tip: Tr.t("Copy it small enough for Discord");
+        clicked => { Play.act("copy:" + CopyCfg.discord); }
+        more => { root.more(); }
     }
 }
 // an action tile in the panel's grid: icon over a small label; hover lighter; Trim yellow while trimming; Delete red
@@ -856,18 +915,19 @@ export component PlayerView inherits Rectangle {
     // 10 Nov: the window's title bar (top-h tall) stays lit and live with a clip open - the dim layer, the
     // "click beside = close" area and the key scope all start below it (fullscreen: the whole window as before)
     in property <length> top-h: 52px;
-    property <length> dim-y: Play.full || inl || mini ? 0 : root.top-h;
+    property <length> dim-y: Play.full || mini ? 0 : root.top-h;
     // the small player in the Storage window's list (28 Dec 2026): a card with the video and, next to it, the actions; the list stays around it
     in property <bool> mini;
     callback mini-esc();
     // room for the tags, the note and the details too
-    property <bool> mini-tall: root.height >= 430px;
-    // playing inside Home's picture (not fullscreen)
-    property <bool> inl: Play.inline && !Play.full;
+    // (the clip's monitors come first)
+    property <length> mini-map: Mons.used-h * (root.width - root.vx - root.vw - 26px) / Mons.map-w + (Cm.links ? 46px : 0px);
+    property <bool> mon-mini: root.mini && Mons.boxes.length > 1 && root.height >= 372px + root.mini-map;
+    property <bool> mini-tall: root.height >= 440px + (root.mon-mini ? 90px + root.mini-map : 0px);
     // the monitor button in the bar: only where the panel with the map isn't shown
-    property <bool> mon-btn: Mons.boxes.length > 1 && !Play.mpv-osd && (!root.mon-side || Play.full || root.inl);
+    property <bool> mon-btn: Mons.boxes.length > 1 && !Play.mpv-osd && ((!root.mon-side && !root.mon-mini) || Play.full);
     // the panel has room for the map: what else is in it (with an open note) takes about 560 px
-    property <bool> mon-side: root.side-on && !root.mini && root.height - root.top-h >= 580px + Mons.used-h * (root.side-w - 28px) / Mons.map-w;
+    property <bool> mon-side: root.side-on && !root.mini && root.height - root.top-h >= (Cm.links ? 632px : 590px) + Mons.used-h * (root.side-w - 28px) / Mons.map-w;
 
     public function take-focus() {
         fs.focus();
@@ -886,15 +946,15 @@ export component PlayerView inherits Rectangle {
             scroll-event(e) => { accept }
         }
     }
-    if !Play.full && !inl && !mini: Rectangle {
+    if !Play.full && !mini: Rectangle {
         y: root.dim-y;
         height: root.height - root.dim-y;
         // 11 Nov 2026: a light page showed through 73 % (its header ran into the clip's title, its text
         // under the side panel) - light themes (text #16161c, settings.rs theme_vars) get 90 %
-        background: T.text == #16161c ? #0b0b0fe6 : #0b0b0fbb;
+        background: T.light ? #0b0b0fe6 : #0b0b0fbb;
     }
-    // click beside the video = close (not inside Home's picture)
-    if !inl && !mini: TouchArea {
+    // click beside the video = close
+    if !mini: TouchArea {
         y: root.dim-y;
         height: root.height - root.dim-y;
         clicked => {
@@ -907,6 +967,37 @@ export component PlayerView inherits Rectangle {
     }
     // (below the title bar too: an unfocused FocusScope eats the first click to take focus - that was Record / Save clip)
     fs := FocusScope {
+        property <bool> space;
+        function hold() { hold-t.running = false; hold-t.running = true; }
+        // true = it was held (2x), not a click or a tap
+        function let-go() -> bool {
+            hold-t.running = false;
+            if (Play.fast) {
+                Play.hold-fast(false);
+                return true;
+            }
+            return false;
+        }
+        hold-t := Timer {
+            interval: 350ms;
+            running: false;
+            triggered => { self.running = false; Play.hold-fast(true); }
+        }
+        key-released(e) => {
+            if (e.text == " " && self.space) {
+                self.space = false;
+                if (!self.let-go()) { Play.toggle-pause(); }
+                return accept;
+            }
+            reject
+        }
+        // the keys went elsewhere while it was held (another window)
+        focus-changed-event => {
+            if (!self.has-focus && self.space) {
+                self.space = false;
+                self.let-go();
+            }
+        }
         y: root.dim-y;
         height: root.height - root.dim-y;
         key-pressed(e) => {
@@ -916,8 +1007,6 @@ export component PlayerView inherits Rectangle {
                     Play.h1 = -1;
                 } else if (Play.full) {
                     Play.toggle-full();
-                } else if (inl) {
-                    Play.act("inline-stop"); // Home: back to the paused frame
                 } else if (mini) {
                     root.mini-esc();
                 } else {
@@ -925,20 +1014,17 @@ export component PlayerView inherits Rectangle {
                 }
                 return accept;
             }
+            // a tap plays / pauses when the key comes up, held it's 2x (30 Dec 2026: held it went on and off very fast)
             if (e.text == " ") {
-                Play.toggle-pause();
+                if (!self.space) {
+                    self.space = true;
+                    self.hold();
+                }
                 return accept;
             }
             // YouTube-style K = play / pause (Echo's KeyK)
             if (e.text == "k" || e.text == "K") {
-                Play.toggle-pause();
-                return accept;
-            }
-            // ← / → in Home's picture (not fullscreen): Home's other clips, always (12 Nov 2026). Everywhere else
-            // they seek 5 s (Ctrl 2.5 s); Home's player in fullscreen also goes to Home's previous / next clip with a
-            // press at the very start / end (main.rs seek-rel)
-            if (inl && (e.text == Key.LeftArrow || e.text == Key.RightArrow)) {
-                if (e.text == Key.LeftArrow) { Play.prev(); } else { Play.next(); }
+                if (!e.repeat) { Play.toggle-pause(); }
                 return accept;
             }
             if (e.text == Key.LeftArrow) {
@@ -1029,14 +1115,14 @@ export component PlayerView inherits Rectangle {
     // ---- top bar (#player .bar): title, then groups: share · edit · file, Close ----
     // clicks on the bar's empty space aren't "beside the video" (behind the row: inside it, this took a stretchy slot
     // and pushed the clip name toward the middle - 9 Nov)
-    if !Play.full && !inl && !mini: TouchArea {
+    if !Play.full && !mini: TouchArea {
         x: root.vx;
         y: root.vy - 50px;
         width: root.vw;
         height: 36px;
     }
     // 11 Nov 2026: with the side panel on, every action is in the panel - the top keeps the title and a ✕
-    if !Play.full && !inl && !mini && root.side-on: HorizontalLayout {
+    if !Play.full && !mini && root.side-on: HorizontalLayout {
         x: root.vx;
         y: root.vy - 50px;
         width: root.vw;
@@ -1060,7 +1146,7 @@ export component PlayerView inherits Rectangle {
     }
     // in a language with long words the row is wider than the video: it moves left, so Close stays in the window,
     // and in the smallest windows the clip's name gives up to 70 px
-    if !Play.full && !inl && !mini && !root.side-on: HorizontalLayout {
+    if !Play.full && !mini && !root.side-on: HorizontalLayout {
         x: max(8px, min(root.vx, root.width - self.width - 12px));
         y: root.vy - 50px;
         width: max(root.vw, self.min-width, min(self.min-width + 70px, root.width - 20px));
@@ -1295,10 +1381,10 @@ export component PlayerView inherits Rectangle {
         border-color: #ffffff26;
         border-radius: Play.full ? 0 : T.r-l;
         // softer (11 Nov 2026): 80 % black pushed 20 px down read as a hard black band under the player
-        drop-shadow-blur: Play.full || inl || mini ? 0 : 36px;
-        drop-shadow-offset-y: Play.full || inl || mini ? 0 : 8px; // no blur = no shadow at all: Skia would draw a hard bar under the player
+        drop-shadow-blur: Play.full || mini ? 0 : 36px;
+        drop-shadow-offset-y: Play.full || mini ? 0 : 8px; // no blur = no shadow at all: Skia would draw a hard bar under the player
         drop-shadow-color: #00000073;
-        TouchArea { scroll-event(e) => { inl ? EventResult.reject : EventResult.accept } } // inside the player panel: not "beside the video"
+        TouchArea { scroll-event(e) => { accept } } // inside the player panel: not "beside the video"
     }
     // the video
     Rectangle {
@@ -1308,7 +1394,7 @@ export component PlayerView inherits Rectangle {
         height: root.vh;
         background: black;
         // one radius for all corners: a per-corner radius + clip draws through a cached layer -> stale/black video
-        border-radius: Play.full ? 0 : T.r-l - 1px;
+        border-radius: Play.full ? 0 : max(0px, T.r-l - 1px);
         clip: true;
         Image {
             x: 0;
@@ -1378,26 +1464,50 @@ export component PlayerView inherits Rectangle {
                 }
             }
         }
+        // the picked monitors weren't recorded here (pl_mons.rs; mpv writes the same where it has a window of its own)
+        if Mons.gap-title != "": Rectangle {
+            background: #000000;
+            VerticalLayout {
+                alignment: center;
+                spacing: 8px;
+                Text { text: Mons.gap-title; font-size: T.fs-l; font-weight: 700 + T.fw; color: #ffffff; horizontal-alignment: center; }
+                Text { text: Mons.gap-sub; font-size: T.fs-m; color: #a1a1aa; horizontal-alignment: center; }
+            }
+        }
+        if Play.fast: Rectangle {
+            y: 14px;
+            width: 60px;
+            height: 26px;
+            border-radius: 13px;
+            background: #0000009e;
+            Text { x: 11px; height: 100%; vertical-alignment: center; text: Play.speed + "x"; font-size: 13px; font-weight: 700; color: #ffffff; }
+            Path { x: 34px; y: 8.5px; width: 15px; height: 9px; fill: #ffffff; commands: "M 0 0 L 10 6 L 0 12 Z M 10 0 L 20 6 L 10 12 Z"; }
+        }
         videota := TouchArea {
             // wheel = zoom toward the mouse (up to 8x), drag = pan while zoomed; a drag is never a click
             property <bool> panned;
+            property <bool> held;       // it was 2x: letting go is no click
             property <length> px0;
             property <length> py0;
             mouse-cursor: Play.full && !Play.ui-on ? MouseCursor.none : MouseCursor.default; // the arrow stays while zoomed too (28 Dec 2026)
             pointer-event(e) => {
                 if (e.kind == PointerEventKind.down) {
-                    if (e.button == PointerEventButton.left) { tw.down(); }
+                    if (e.button == PointerEventButton.left) { tw.down(); fs.hold(); }
                     self.panned = false;
+                    self.held = false;
                     self.px0 = self.mouse-x;
                     self.py0 = self.mouse-y;
                     // 11 Nov 2026: a click on the video takes the keys back from the Title / Tags / Note
                     // boxes (Space / P went into the title). Like any click away, it ends the title edit.
                     fs.focus();
+                } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                    if (e.button == PointerEventButton.left && fs.let-go()) { self.held = true; }
                 }
             }
             moved => {
                 if (self.pressed && Play.zoomed && (self.panned || abs(self.mouse-x - self.px0) + abs(self.mouse-y - self.py0) > 4px)) {
                     self.panned = true;
+                    fs.let-go();
                     Play.pan((self.mouse-x - self.px0) / max(1px, self.width), (self.mouse-y - self.py0) / max(1px, self.height));
                     self.px0 = self.mouse-x;
                     self.py0 = self.mouse-y;
@@ -1413,7 +1523,7 @@ export component PlayerView inherits Rectangle {
                 reject
             }
             clicked => {
-                if (!self.panned) {
+                if (!self.panned && !self.held && !Play.fast) {
                     Play.toggle-pause();
                 }
             }
@@ -1434,7 +1544,7 @@ export component PlayerView inherits Rectangle {
         border-color: #ffffff30; // toned down (asked: "a bit less on the actual player")
         border-radius: T.r-l;
     }
-    if Play.has-prev && !Play.full && !inl && !mini: NavArrow {
+    if Play.has-prev && !Play.full && !mini: NavArrow {
         // next to the video, not on the dimmed sidebar
         x: max(8px, root.vx - self.width - 14px);
         y: (root.height - self.height) / 2;
@@ -1442,7 +1552,7 @@ export component PlayerView inherits Rectangle {
         tip: Tr.t("Previous clip (Shift+←)");
         clicked => { Play.prev(); }
     }
-    if Play.has-next && !Play.full && !inl && !mini: NavArrow {
+    if Play.has-next && !Play.full && !mini: NavArrow {
         // beside the panel, as the other one is beside the clip
         x: root.side-on ? min(root.width - self.width - 8px, root.side-x + root.side-w + 14px) : root.width - self.width - 18px;
         y: (root.height - self.height) / 2;
@@ -1485,11 +1595,9 @@ export component PlayerView inherits Rectangle {
             height: root.strip-h + root.ctl-h;
             // both corners like the panel's outline (8 Dec 2026: the right one was the smaller r-m and stuck out
             // past the outline's curve - a cut-off line and a stepped corner)
-            border-bottom-left-radius: T.r-l - 1px;
-            border-bottom-right-radius: T.r-l - 1px;
-            background: T.text == #16161c
-                ? @linear-gradient(180deg, #f4f4f7 0%, #ffffff 45%, T.accent.mix(#ffffff, 0.06) 100%)
-                : @linear-gradient(180deg, #15151b 0%, #0e0e12 45%, T.accent.mix(#0d0d10, 0.14) 100%);
+            border-bottom-left-radius: max(0px, T.r-l - 1px);
+            border-bottom-right-radius: max(0px, T.r-l - 1px);
+            background: T.rail;
         }
         // ---- .pstrip: the filmstrip seek bar ----
         Rectangle {
@@ -1523,7 +1631,7 @@ export component PlayerView inherits Rectangle {
             width: root.vw - 36px;
             height: 46px;
             border-radius: T.r-m;
-            background: T.text == #16161c && !Play.full ? #dcdce3 : #2a2a32; // Light: light grey behind the pictures
+            background: T.light && !Play.full ? #dcdce3 : #2a2a32; // Light: light grey behind the pictures
             clip: true;
             // "" / "seek" / "hl" / "t0" / "t1" / "part?" (pressed inside the kept part, not moved yet) / "part" (moves it)
             property <string> drag: "";
@@ -1576,7 +1684,7 @@ export component PlayerView inherits Rectangle {
             for k in floor(Play.cuts.length / 2): Rectangle {
                 x: parent.width * Play.cuts[k * 2];
                 width: parent.width * (Play.cuts[k * 2 + 1] - Play.cuts[k * 2]);
-                background: #000000d8;
+                background: #000000e8;
                 clip: true;
                 for s in ceil(self.width / 10px) + 6: Path {
                     x: (s - 6) * 10px;
@@ -1849,9 +1957,7 @@ export component PlayerView inherits Rectangle {
             height: seek.height + 4px;
             border-radius: T.r-m + 2px;
             border-width: 2.5px;
-            border-color: T.text == #16161c
-                ? @linear-gradient(180deg, #f6f6f8 0%, #fefeff 100%)
-                : @linear-gradient(180deg, #141419 0%, #0f0e13 100%);
+            border-color: T.rail;
         }
         // hover / drag preview above the strip (#ptip)
         if root.preview-on && !Play.mpv-osd: Rectangle {
@@ -1897,8 +2003,8 @@ export component PlayerView inherits Rectangle {
             height: root.ctl-h;
             // (outside fullscreen: the one background above the strip - no second colour, no seam)
             background: Play.full ? #000000aa : transparent;
-            border-bottom-left-radius: Play.full ? 0 : T.r-l - 1px;
-            border-bottom-right-radius: Play.full ? 0 : T.r-l - 1px;
+            border-bottom-left-radius: Play.full ? 0 : max(0px, T.r-l - 1px);
+            border-bottom-right-radius: Play.full ? 0 : max(0px, T.r-l - 1px);
             // fullscreen: a click flung into the bottom-right corner exits too - only the button's square out to the
             // screen's corner, under the button (it keeps its hover and tip)
             if Play.full: TouchArea {
@@ -1910,10 +2016,10 @@ export component PlayerView inherits Rectangle {
                 clicked => { Play.toggle-full(); }
             }
             fit := BarFit { bar: root.vw; total: Play.dur-text; range: Fmt.t1(Play.duration) + " – " + Fmt.t1(Play.duration); cut: "· " + round(Play.duration * 10) / 10 + "s"; more: root.mon-btn ? 46px : 0px; }
-            // a narrow bar (Home's picture): first the word VOL goes, then the ticks, so the fullscreen button stays inside
-            property <length> want: 452px + (root.mon-btn ? 46px : 0px) + max(0, Play.dur-text.character-count - 4) * 17px;
+            // a narrow bar: first the volume's line goes, then its speaker, so the fullscreen button stays inside
+            property <length> want: 476px + (root.mon-btn ? 46px : 0px) + max(0, Play.dur-text.character-count - 4) * 17px;
             property <bool> tight: !Play.trimming && root.vw < self.want;
-            property <bool> tighter: !Play.trimming && root.vw < self.want - 56px;
+            property <bool> tighter: !Play.trimming && root.vw < self.want - 96px;
             HorizontalLayout {
                 padding-left: 12px;
                 padding-right: 12px;
@@ -2021,8 +2127,8 @@ export component PlayerView inherits Rectangle {
                 if root.mon-btn: Rectangle { width: 6px; }
                 if !Play.trimming && !Play.mpv-osd: SoundBtn { word: false; }
                 if !Play.trimming && !Play.mpv-osd: Rectangle { width: 6px; }
-                if Play.trimming ? fit.vol-on : !tight: VolLbl { }
-                if Play.trimming ? fit.ticks-on : !tighter: VolTicks { }
+                if Play.trimming ? fit.vol-on : !tighter: VolLbl { }
+                if Play.trimming ? fit.ticks-on : !tight: VolBar { }
                 Rectangle { width: tight ? 0px : 8px; }
                 Cb {
                     icon: Play.full ? Ic2.unfs : Ic2.fs;
@@ -2035,7 +2141,7 @@ export component PlayerView inherits Rectangle {
 
     // ---- .phint ----
     // the key hints stay hidden until the mouse is over their spot under the player
-    if !Play.full && !inl && !mini: Rectangle {
+    if !Play.full && !mini: Rectangle {
         x: root.vx;
         y: root.vy + root.vh + root.strip-h + root.ctl-h + 4px;
         width: root.vw;
@@ -2109,10 +2215,10 @@ export component PlayerView inherits Rectangle {
     // ---- side panel (#pside), 11 Nov 2026: a compact card with every action of the old top row ----
     // (a solid card: Home no longer shows through). Narrow windows have no side panel: the old top row stays there.
     // (the small player: the same, next to its video, without a card of its own)
-    if (root.side-on || mini) && !Play.full && !inl: card := Rectangle {
+    if (root.side-on || mini) && !Play.full: card := Rectangle {
         x: mini ? root.vx + root.vw + 14px : root.side-x;
-        // level with the clip's top; a tall panel in a low window starts as high as it can
-        y: mini ? root.vy : max(root.top-h + 8px, min(root.vy, root.height - sv.preferred-height - 12px));
+        // in the middle, level with the arrows (30 Dec 2026; it was level with the clip's top); never over the title bar
+        y: mini ? root.vy : max(root.top-h + 8px, (root.height - self.height) / 2);
         width: mini ? root.width - self.x - 12px : root.side-w;
         height: sv.preferred-height;
         background: mini ? transparent : T.panel;
@@ -2321,37 +2427,12 @@ export component PlayerView inherits Rectangle {
                     for s in Play.info-chips: InfoChip { text: s; }
                 }
                 if !mini || root.mini-tall: Rectangle { height: 1phx; background: T.line; }
-                if Mons.boxes.length > 1 && root.mon-side: MonView { busy: Play.busy; buttons: !Play.trimming; }
-                if Mons.boxes.length > 1 && root.mon-side: Rectangle { height: 1phx; background: T.line; }
-                // Copy (split: the arrow = the size menu) + Share
-                acts := HorizontalLayout {
+                if Mons.boxes.length > 1 && (root.mon-side || root.mon-mini): MonView { busy: Play.busy; buttons: !Play.trimming; }
+                if Mons.boxes.length > 1 && (root.mon-side || root.mon-mini): Rectangle { height: 1phx; background: T.line; }
+                // Copy | Discord, then Share
+                acts := VerticalLayout {
                     spacing: 6px;
-                    HorizontalLayout {
-                        spacing: 0px;
-                        horizontal-stretch: 1;
-                        PanelBtn {
-                            text: Tr.t("Copy");
-                            icon: Ic.copy;
-                            primary: true;
-                            part: "left";
-                            horizontal-stretch: 1;
-                            clicked => {
-                                if (self.ctrl) {
-                                    cm2.show();
-                                } else {
-                                    Play.act("copy");
-                                }
-                            }
-                        }
-                        PanelBtn {
-                            icon: Ic.down;
-                            primary: true;
-                            part: "right";
-                            width: 26px;
-                            clicked => { cm2.show(); }
-                        }
-                    }
-                    if Cm.links: PanelBtn {
+                    CopySplit { more => { cm2.show(); } }                    if Cm.links: PanelBtn {
                         text: Tr.t("Share");
                         icon: Ic.share;
                         horizontal-stretch: 1;
@@ -2452,11 +2533,15 @@ export component PlayerView inherits Rectangle {
             height: cmb2.preferred-height;
             close-policy: close-on-click-outside;
             cmb2 := CopyMenuBody {
+                disc: true;
                 size-text: Mons.copy-size != "" ? Mons.copy-size : Play.size-text;
                 about: Mons.copy-size != "" && Mons.copy-about;
                 CopyFitRows { }
                 picked(k) => {
                     cm2.close();
+                    if (k != "full") {
+                        CopyCfg.set-discord(k);
+                    }
                     Play.act("copy:" + k);
                     fs.focus();
                 }

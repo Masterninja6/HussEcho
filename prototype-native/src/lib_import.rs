@@ -19,6 +19,8 @@ const TV_TAGS: [&str; 8] = ["-color_range", "tv", "-colorspace", "bt709", "-colo
 
 thread_local! {
     static RUNNING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// folders still to come (the setup brings several, one after the other)
+    static NEXT: std::cell::RefCell<Vec<(PathBuf, crate::importplaces::Only)>> = const { std::cell::RefCell::new(vec![]) };
 }
 
 fn hidden(p: &Path) -> Command {
@@ -35,27 +37,32 @@ fn hidden(p: &Path) -> Command {
 
 /// free bytes on the drive of `dir` (0 = unknown)
 pub(crate) fn disk_free(dir: &Path) -> u64 {
+    disk(dir).0
+}
+
+/// (free, size) of the drive of `dir` in bytes (0 = unknown)
+pub(crate) fn disk(dir: &Path) -> (u64, u64) {
     #[cfg(windows)]
     {
         use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
         let w: Vec<u16> = dir.as_os_str().to_string_lossy().encode_utf16().chain([0]).collect();
-        let mut free: u64 = 0;
-        // SAFETY: the path is NUL-terminated and lives through the call.
-        let ok = unsafe { GetDiskFreeSpaceExW(w.as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut()) };
-        if ok != 0 {
-            return free;
-        }
-        0
+        let (mut free, mut size) = (0u64, 0u64);
+        // SAFETY: the path is NUL-terminated and, like the two numbers, lives through the call.
+        let ok = unsafe { GetDiskFreeSpaceExW(w.as_ptr(), &mut free, &mut size, std::ptr::null_mut()) };
+        if ok != 0 { (free, size) } else { (0, 0) }
     }
     #[cfg(not(windows))]
     {
         Command::new("df")
-            .args(["-B1", "--output=avail"])
+            .args(["-B1", "--output=avail,size"])
             .arg(dir)
             .output()
             .ok()
-            .and_then(|o| String::from_utf8_lossy(&o.stdout).lines().nth(1).and_then(|l| l.trim().parse().ok()))
-            .unwrap_or(0)
+            .and_then(|o| {
+                let n: Vec<u64> = String::from_utf8_lossy(&o.stdout).lines().nth(1)?.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+                Some((*n.first()?, *n.get(1)?))
+            })
+            .unwrap_or((0, 0))
     }
 }
 
@@ -226,6 +233,18 @@ fn favourites_go_up() -> bool {
     })
 }
 
+/// several folders, one after the other
+pub fn start_all(a: &AppWindow, list: Vec<(PathBuf, crate::importplaces::Only)>, clips: PathBuf) {
+    NEXT.with(|n| n.borrow_mut().extend(list));
+    next(a, &clips);
+}
+fn next(a: &AppWindow, clips: &Path) {
+    while !RUNNING.with(|r| r.get()) {
+        let Some((root, only)) = NEXT.with(|n| if n.borrow().is_empty() { None } else { Some(n.borrow_mut().remove(0)) }) else { return };
+        start(a, root, only, clips.to_path_buf());
+    }
+}
+
 /// start importing everything under `root` (Settings > "Import" on an app line, or "Choose folder…")
 pub fn start(a: &AppWindow, root: PathBuf, only: crate::importplaces::Only, clips: PathBuf) {
     if RUNNING.with(|r| r.get()) {
@@ -261,6 +280,7 @@ pub fn start(a: &AppWindow, root: PathBuf, only: crate::importplaces::Only, clip
         .and_then(|v| v.as_object())
         .map(|m| m.iter().filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string()))).collect())
         .unwrap_or_default();
+    let dir = clips.clone();
     let (tx, rx) = std::sync::mpsc::channel::<Msg>();
     let cancelled = stop.clone(); // the result box says when Cancel ended it
     std::thread::spawn(move || {
@@ -363,19 +383,22 @@ pub fn start(a: &AppWindow, root: PathBuf, only: crate::importplaces::Only, clip
                 }
             };
             RUNNING.with(|r| r.set(false));
+            if cancelled.load(Ordering::Relaxed) {
+                NEXT.with(|n| n.borrow_mut().clear());
+            }
             crate::prog_set(id, Some(&title), Some(&text), Some(if ok > 0 { 100.0 } else { -1.0 }));
             let kind = if failed { crate::notes::Kind::Err } else if ok > 0 { crate::notes::Kind::Done } else { crate::notes::Kind::Info };
             crate::prog_end(id, if failed { 9000 } else { 4000 }, kind);
+            t2.stop();
             if let Some(a) = w.upgrade() {
                 // the library picks the new files up (sync_disk); the Settings lines re-count
-                let _ = &a;
                 crate::UI_SYNC.with(|f| {
                     if let Some(f) = f.borrow().as_ref() {
                         f(true)
                     }
                 });
+                next(&a, &dir);
             }
-            t2.stop();
             return;
         }
     });

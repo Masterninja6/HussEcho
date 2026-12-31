@@ -568,6 +568,9 @@ pub fn fill_menu(a: &AppWindow) {
         if mb >= 1000.0 { format!("{} GB", (mb / 1000.0 * 10.0).round() / 10.0) } else { format!("{mb:.0} MB") }
     };
     c.set_def(default_in(&st).into());
+    let discord = discord_in(&st);
+    c.set_discord_size(f(discord).into());
+    c.set_discord(discord.into());
     c.set_free(f("free").into());
     c.set_basic(f("basic").into());
     c.set_nitro(f("nitro").into());
@@ -580,9 +583,23 @@ pub fn fill_menu(a: &AppWindow) {
     c.set_fit_res(fit.res as i32);
     c.set_fit_fps(fit.fps as i32);
 }
+/// the Discord half of the player's Copy button: the size picked last in its menu (copy_discord), else the one Copy uses, else Free's
+fn discord_in(st: &serde_json::Value) -> &'static str {
+    let k = |key: &str| st.get(key).and_then(|v| v.as_str()).and_then(|k| ["free", "basic", "nitro", "custom"].into_iter().find(|x| *x == k));
+    k("copy_discord").or_else(|| k("copy_default")).unwrap_or("free")
+}
+
 /// Right-click a size = the Copy button's default (Echo's copy_default), once at start.
 pub fn wire(a: &AppWindow) {
     fill_menu(a);
+    let w = a.as_weak();
+    a.global::<crate::CopyCfg>().on_set_discord(move |k| {
+        let Some(a) = w.upgrade() else { return };
+        match crate::settings::Store::load().write(&[("copy_discord", serde_json::Value::String(k.to_string()))]) {
+            Ok(()) => fill_menu(&a),
+            Err(e) => eprintln!("copy_discord: {e}"),
+        }
+    });
     let w = a.as_weak();
     a.global::<crate::CopyCfg>().on_set_default(move |k| {
         let Some(a) = w.upgrade() else { return };
@@ -601,9 +618,8 @@ pub fn wire(a: &AppWindow) {
         let mut it = t.split_whitespace();
         let n = it.next().and_then(|x| x.parse::<f32>().ok()).unwrap_or(-1.0);
         match it.next() {
-            Some("GB") => n * 1000.0,
-            Some("KB") => n / 1000.0,
-            _ => n,
+            Some("GB") => n * 1073.74,
+            _ => n * 1.04858,
         }
     });
     // the Resolution / Frame rate chips (copyfit.slint): shown at once, saved to fit_res / fit_fps

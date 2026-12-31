@@ -406,6 +406,11 @@ pub struct Mpv {
     af: std::cell::RefCell<Option<String>>,
     /// a part is played round and round
     looped: Cell<bool>,
+    /// the A-B loop as it was asked for; held: the app goes round itself, mpv has none (pl_mons.rs)
+    ab: Cell<(Option<f64>, Option<f64>)>,
+    held: Cell<bool>,
+    /// it draws into a window of its own: nothing of Slint's shows over the video
+    windowed: bool,
 }
 
 const EV_START_FILE: c_int = 6;
@@ -562,7 +567,7 @@ impl Mpv {
         if h.is_null() {
             return Err("mpv_create failed".into());
         }
-        let m = Mpv { api, h, rc: ptr::null_mut(), started: Cell::new(false), restarted: Cell::new(false), seek_shown: Cell::new(true), seek_at: Cell::new(None), exact_pending: Cell::new(false), exact_ms: Cell::new((0, 0, false)), drawn: Cell::new(None), watch: Default::default(), reads: Cell::new(0), armed_at: Cell::new(None), load_error: Default::default(), failed: Cell::new(false), last_err: Default::default(), af: Default::default(), looped: Cell::new(false) };
+        let m = Mpv { api, h, rc: ptr::null_mut(), started: Cell::new(false), restarted: Cell::new(false), seek_shown: Cell::new(true), seek_at: Cell::new(None), exact_pending: Cell::new(false), exact_ms: Cell::new((0, 0, false)), drawn: Cell::new(None), watch: Default::default(), reads: Cell::new(0), armed_at: Cell::new(None), load_error: Default::default(), failed: Cell::new(false), last_err: Default::default(), af: Default::default(), looped: Cell::new(false), ab: Cell::new((None, None)), held: Cell::new(false), windowed: wid.is_some() };
         match wid {
             Some(w) => {
                 m.set_option("vo", "gpu-next");
@@ -675,9 +680,38 @@ impl Mpv {
             "ab-loop-a" => {
                 self.looped.set(v != "no");
                 if v != "no" { self.af_now() }
+                self.ab.set((v.parse().ok(), self.ab.get().1));
+                if self.held.get() { return }
+            }
+            "ab-loop-b" => {
+                self.ab.set((self.ab.get().0, v.parse().ok()));
+                if self.held.get() { return }
             }
             _ => {}
         }
+        self.put(k, v);
+    }
+
+    pub fn own_window(&self) -> bool {
+        self.windowed
+    }
+
+    pub fn loop_ab(&self) -> (Option<f64>, Option<f64>) {
+        self.ab.get()
+    }
+
+    /// on: the loop isn't mpv's any more, loop_ab() says where it goes; off: mpv has it again
+    pub fn hold_loop(&self, on: bool) {
+        if self.held.replace(on) == on {
+            return;
+        }
+        let (a, b) = if on { (None, None) } else { self.ab.get() };
+        for (k, v) in [("ab-loop-a", a), ("ab-loop-b", b)] {
+            self.put(k, &v.map_or("no".to_string(), |v| format!("{v:.3}")));
+        }
+    }
+
+    fn put(&self, k: &str, v: &str) {
         let t = std::time::Instant::now();
         // SAFETY: the live handle and C strings that live until the end of the statement.
         unsafe { (self.api.set_property_string)(self.h, cs(k).as_ptr(), cs(v).as_ptr()) };
@@ -804,6 +838,9 @@ impl Mpv {
     }
 
     pub fn command(&self, args: &[&str]) {
+        if args.first() == Some(&"seek") {
+            crate::pl_mons::before_seek(self, args);
+        }
         if Self::jumps(args) {
             self.af_now();
         }
@@ -820,6 +857,9 @@ impl Mpv {
     /// fired many times a second while dragging on the seek strip (10 Nov 2026: the sync seeks made the whole UI lag).
     pub fn command_async(&self, args: &[&str]) {
         let Some(run) = self.api.command_async else { return self.command(args) };
+        if args.first() == Some(&"seek") {
+            crate::pl_mons::before_seek(self, args);
+        }
         if Self::jumps(args) {
             let af = self.af.borrow_mut().take();
             if let Some(af) = af {

@@ -1,10 +1,10 @@
 //! colour picker for custom themes (Settings > Appearance > Your own colours) + RGB mode.
 //! Picker = Echo's colour input (square for saturation / brightness, hue bar, R G B). Double-click the round
 //! preview = that colour cycles through the rainbow (asked: "like Vape v4"); settings.json "theme_rgb" = the
-//! keys that cycle (theme_accent / theme_bg / theme_hi). The stored colour keeps its saturation + brightness, only
+//! keys that cycle (theme_accent / theme_bg / theme_btn). The stored colour keeps its saturation + brightness, only
 //! the hue turns (one turn every 6 s). Only drawn while Echo shows a custom theme; the file is never written per frame.
 use crate::settings::Store;
-use crate::{foxmark, AppWindow, Cp, Fox, T};
+use crate::{foxmark, look, AppWindow, Cp, Fox, T};
 use slint::{Color, ComponentHandle};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 fn parse(h: &str) -> (f32, f32, f32) {
     let h = h.trim().trim_start_matches('#');
-    let n = u32::from_str_radix(h, 16).unwrap_or(0x7c5cff);
+    let n = u32::from_str_radix(h, 16).unwrap_or(0x3b82f6);
     (((n >> 16) & 255) as f32 / 255.0, ((n >> 8) & 255) as f32 / 255.0, (n & 255) as f32 / 255.0)
 }
 fn to_hex(r: f32, g: f32, b: f32) -> String {
@@ -51,7 +51,20 @@ fn col(r: f32, g: f32, b: f32) -> Color {
     Color::from_rgb_u8((r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8)
 }
 
+/// the colour a key stands for now, also when none was picked for it
+pub fn now(st: &Store, key: &str) -> String {
+    let p = st.look();
+    match key {
+        "theme_bg" => p.bg,
+        "theme_btn" if !st.s(key).is_empty() => st.s(key),
+        _ => p.accent,
+    }
+}
+
 fn rgb_keys(st: &Store) -> Vec<String> {
+    if !look::own(&st.s("theme")) && st.s("theme") != "custom" {
+        return Vec::new();
+    }
     st.v.get("theme_rgb").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default()
 }
 
@@ -79,28 +92,10 @@ fn logo_live(a: &AppWindow, p: &crate::settings::Palette) {
 
 /// the theme with these colours (hex) put into T right now - like main.rs apply_theme, without saving anything
 fn apply_live(a: &AppWindow, st: &Store, over: &[(String, String)]) {
-    let get = |k: &str| over.iter().find(|x| x.0 == k).map(|x| x.1.clone()).unwrap_or_else(|| st.s(k));
-    let p = crate::settings::theme_vars(&st.s("theme"), &get("theme_accent"), &get("theme_bg"), &get("theme_hi"));
-    let t = a.global::<T>();
-    t.set_bg(p.bg);
-    t.set_rail(p.rail);
-    t.set_panel(p.panel);
-    t.set_panel2(p.panel2);
-    t.set_line(p.line);
-    t.set_hover(p.hover);
-    t.set_text(p.text);
-    t.set_muted(p.muted);
-    t.set_dim(p.dim);
-    t.set_accent(p.accent);
-    t.set_accent2(p.accent2);
-    t.set_hi(p.hi);
-    t.set_g0(p.grad[0]);
-    t.set_g1(p.grad[1]);
-    t.set_g2(p.grad[2]);
-    // RGB mode turns the accent: the text on it follows (dark on yellow / cyan, white on blue / red)
-    t.set_on_accent(p.on_accent);
-    t.set_hi_text(p.hi_text);
-    t.set_accent_text(p.accent_text);
+    let get = |k: &str| over.iter().find(|x| x.0 == k).map(|x| x.1.clone());
+    let one = |k: &str| get(k).unwrap_or_else(|| now(st, k));
+    let p = crate::settings::theme_vars(st.look().id, &one("theme_accent"), &one("theme_bg"), &get("theme_btn").unwrap_or_else(|| st.s("theme_btn")));
+    look::put(a, &p);
     logo_live(a, &p);
 }
 
@@ -113,11 +108,11 @@ thread_local! {
 
 /// the cycling colours as they are right now
 fn turned(st: &Store) -> Vec<(String, String)> {
-    let keys = if st.s("theme") == "custom" { rgb_keys(st) } else { Vec::new() };
+    let keys = rgb_keys(st);
     let turn = TURN.with(|t| t.get());
     keys.into_iter()
         .map(|k| {
-            let (r, g, b) = parse(&st.s(&k));
+            let (r, g, b) = parse(&now(st, &k));
             let (h, s, v) = rgb_to_hsv(r, g, b);
             let s = if s < 0.25 { 0.85 } else { s };
             let (r, g, b) = hsv_to_rgb((h + turn) % 360.0, s, v.max(0.35));
@@ -174,7 +169,7 @@ pub fn wire(app: &AppWindow, store: Rc<RefCell<Store>>, r: Rc<dyn Fn()>) {
         cp.on_open_at(move |key, x, y| {
             let Some(a) = w.upgrade() else { return };
             let st = store.borrow();
-            let (r, g, b) = parse(&st.s(&key));
+            let (r, g, b) = parse(&now(&st, &key));
             let (h, s, v) = rgb_to_hsv(r, g, b);
             let cp = a.global::<Cp>();
             cp.set_key(key.clone());
@@ -230,6 +225,9 @@ pub fn wire(app: &AppWindow, store: Rc<RefCell<Store>>, r: Rc<dyn Fn()>) {
                 keys.push(key.clone());
                 true
             };
+            // a look nobody changed yet has no colours of its own to turn
+            let cur = now(&store.borrow(), &key);
+            let _ = store.borrow_mut().set(&key, &cur);
             let _ = store.borrow_mut().write(&[("theme_rgb", serde_json::json!(keys))]);
             a.global::<Cp>().set_rgb(on);
             r();
@@ -250,7 +248,7 @@ pub fn wire(app: &AppWindow, store: Rc<RefCell<Store>>, r: Rc<dyn Fn()>) {
         let Some(a) = w.upgrade() else { return };
         let st = store.borrow();
         let dt = last.replace(Instant::now()).elapsed().as_secs_f32().min(0.2);
-        let keys = if st.s("theme") == "custom" { rgb_keys(&st) } else { Vec::new() };
+        let keys = rgb_keys(&st);
         let win = a.window();
         let front = win.is_visible() && !win.is_minimized() && {
             use slint::winit_030::WinitWindowAccessor;

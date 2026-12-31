@@ -5,6 +5,9 @@
 //! folder gets close (90 %) or only favourites are left over the limit.
 use std::sync::Mutex;
 
+/// a GB of the Storage limit, counted like Windows does
+pub const GB: u64 = 1 << 30;
+
 /// one clip as the limit sees it
 pub struct Clip {
     pub size: u64,
@@ -82,7 +85,7 @@ pub fn enforce(clips: Vec<(String, String, u64)>, favs: &[String], gb: u64, dele
     if gb == 0 {
         return;
     }
-    let limit = gb * 1_000_000_000;
+    let limit = gb * GB;
     let sizes: Vec<Clip> = clips.iter().map(|(_, name, size)| Clip { size: *size, fav: favs.contains(name) }).collect();
     let (out, mut total) = pick(&sizes, limit);
     let (mut gone, mut stuck) = (vec![], 0);

@@ -47,7 +47,7 @@ export component ClipCard inherits Rectangle {
         animate y { duration: T.lift; easing: ease-out; enabled: T.motion; }
         width: parent.width;
         height: parent.height;
-        background: T.panel.mix(T.bg, 0.7);
+        background: T.card;
         border-radius: T.radius;
         border-width: root.place > 0 ? 2px : 1phx;
         border-color: root.place > 0 ? T.accent : ca.has-hover ? T.accent.with-alpha(0.4) : T.line;
@@ -58,8 +58,8 @@ export component ClipCard inherits Rectangle {
             y: 1px;
             width: parent.width - 2px;
             height: root.ph;
-            border-top-left-radius: T.radius - 1px;
-            border-top-right-radius: T.radius - 1px;
+            border-top-left-radius: max(0px, T.radius - 1px);
+            border-top-right-radius: max(0px, T.radius - 1px);
             background: #000000;
             clip: true;
             if root.card.has-pic: Image { width: parent.width; height: parent.height; source: root.card.pic; image-fit: cover; }

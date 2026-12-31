@@ -6,8 +6,8 @@
 slint::include_modules!();
 
 #[macro_use] #[path = "../../src-tauri/src/say.rs"] mod say; // eprintln! that can't crash; stays first
-mod autoclip;
-mod autopick; // the setup's Auto-clips step
+mod flags; // what the server switched on or off
+mod markkind; // which icon a mark gets
 mod engine; // 23 Dec 2026: femtovg or Skia draws Echo
 mod engback;
 mod pcid; // 10 Dec 2026: the random install number for the update check's count
@@ -37,6 +37,7 @@ mod updswap; mod updrun; mod updback; // an update that looks like a restart (Wi
 mod weblink;
 mod folders;
 mod foldnav; // folders in the sidebar that open and close
+mod drafts; // edits that save themselves
 mod foxmark; // the logo at the top left, in the theme's colours
 mod clipsdir;
 mod cloudtext;
@@ -77,7 +78,6 @@ mod diskwatch; // room on the buffer / clips drive (warning on the status card)
 mod drop; // drag and drop files onto the window (import / editor)
 mod pcstart; // Start with your PC, on for new installs
 mod oldicon; // Windows' own copy of Echo's icon, after a new picture
-mod copy_home; // Home's Copy for Discord fits Discord
 mod clipcheck; // the first clip after an update is looked at once
 mod dayone; // do new people keep Echo, do clips save: three totals
 mod firststart; // the recorder's first start failed: tried again quietly
@@ -103,7 +103,7 @@ mod lib_set;
 mod cloud;
 mod community;
 mod ec_plan;
-mod home_play;
+
 mod link_gate;
 mod idle_rule;
 mod cloud_bin;
@@ -112,6 +112,7 @@ mod setup;
 mod tour; // "Show me around"
 mod voicetest; // Settings > Hotkeys > Echo Clip It: the Test button
 mod lib_color;
+mod look; // Flat, Glass or Light in your own colours, and what lies behind the pages
 mod lib_fx; // Settings > Appearance > Background effect
 mod file_name; // a clip's new name as a file name (quotes become curly ones)
 mod badge_when; // the date line over a profile badge
@@ -209,6 +210,7 @@ mod rowfit; // how many clips fit in a row
 mod screens; // Game / Desktop and the monitors to record (the status in the title bar)
 mod pl_mons; // the monitors of a clip: which one you see, which ones Save keeps
 mod pl_tracks; // Trim > Audio: the clip's sounds one by one
+mod hussupd; // HussEcho's own updates, from Huss's GitHub page
 mod crashback; // Echo starts again by itself after a crash
 mod crashmark; // 7 Dec 2026: a crash is counted in the next update check; server off-switches
 mod saveprog; // 7 Dec 2026: the long recording's "Saving recording…" card with its progress
@@ -246,9 +248,41 @@ struct SheetCache {
     items: Vec<(usize, slint::Image, i32, i32)>,
     /// the player's sheet as pixels (fullscreen controls drawn by mpv need them)
     player_px: Option<(usize, SharedPixelBuffer<Rgb8Pixel>, u32, u32)>,
+    /// the same of the monitor picked instead of the main one (pl_mons.rs), under a number no clip has
+    mon_px: Option<(usize, SharedPixelBuffer<Rgb8Pixel>, u32, u32)>,
     hover: Option<(usize, i32)>, // (clip index, view row) waiting for / playing its preview
     player: Option<usize>,       // clip index the player wants
     failed: Vec<usize>,
+}
+
+/// the pixels of the pictures the player's strip shows now
+fn strip_px() -> Option<(usize, SharedPixelBuffer<Rgb8Pixel>, u32, u32)> {
+    SHEETS.with(|s| {
+        let s = s.borrow();
+        if pl_mons::strip_of() == 0 { s.player_px.clone() } else { s.mon_px.clone() }
+    })
+}
+
+/// the strip shows the clip's own pictures again
+fn main_strip(a: &AppWindow) {
+    let img = SHEETS.with(|s| {
+        let mut s = s.borrow_mut();
+        s.mon_px = None;
+        s.items.iter().find(|x| Some(x.0) == s.player).map(|x| (x.1.clone(), x.2, x.3))
+    });
+    if let Some((img, tw, th)) = img {
+        sheet_tiles::set(&a.global::<Play>(), img, tw, th);
+    }
+}
+
+/// ... or those of another monitor
+fn monitor_strip(a: &AppWindow, d: sheets::Done) {
+    let Some(px) = d.px else { return };
+    let img = d.rgba.map_or_else(|| slint::Image::from_rgb8(px.clone()), slint::Image::from_rgba8);
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let id = usize::MAX - NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 1_000_000;
+    SHEETS.with(|s| s.borrow_mut().mon_px = Some((id, px, d.tw, d.th)));
+    sheet_tiles::set(&a.global::<Play>(), img, d.tw as i32, d.th as i32);
 }
 
 struct MouseState {
@@ -608,35 +642,15 @@ fn hotkey_pills(settings: Option<&serde_json::Value>) -> Vec<HotkeyPill> {
     pills
 }
 
-/// Echo's colour theme -> the T tokens (whole app follows)
 /// Appearance > Play clips under the mouse (read on every hover, so kept here instead of reading settings.json)
 pub static HOVER_PLAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 fn apply_theme(a: &AppWindow, st: &settings::Store) {
     a.global::<Lib>().set_cols_max(st.s("lib_cols").parse::<i32>().unwrap_or(4).clamp(2, 6));
+    a.set_home_on(st.b("home_page"));
     HOVER_PLAY.store(st.b("hover_play"), std::sync::atomic::Ordering::Relaxed);
     mpv::ON_CPU.store(st.b("play_cpu"), std::sync::atomic::Ordering::Relaxed);
-    let p = settings::theme_vars(&st.s("theme"), &st.s("theme_accent"), &st.s("theme_bg"), &st.s("theme_hi"));
-    let t = a.global::<T>();
-    t.set_bg(p.bg);
-    t.set_rail(p.rail);
-    t.set_panel(p.panel);
-    t.set_panel2(p.panel2);
-    t.set_line(p.line);
-    t.set_hover(p.hover);
-    t.set_text(p.text);
-    t.set_muted(p.muted);
-    t.set_dim(p.dim);
-    t.set_accent(p.accent);
-    t.set_accent2(p.accent2);
-    t.set_hi(p.hi);
-    t.set_g0(p.grad[0]);
-    t.set_g1(p.grad[1]);
-    t.set_g2(p.grad[2]);
-    t.set_on_accent(p.on_accent);
-    t.set_hi_text(p.hi_text);
-    t.set_accent_text(p.accent_text);
-    lib_color::logo(a, &p);
+    look::apply(a, st);
 }
 
 fn open_url(u: &str) {
@@ -655,25 +669,16 @@ fn open_url(u: &str) {
 use notes::{notes_init, prog_box, prog_btn, prog_done, prog_end, prog_set, toast};
 
 // ---------- Home ----------
-thread_local! {
-    /// the sharp still on Home: (clip path, picture) - made once per latest clip
-    static HERO: RefCell<(PathBuf, Option<slint::Image>)> = RefCell::new((PathBuf::new(), None));
-    /// 12 Nov 2026: play() is loading Home's clip paused in Home's picture (not a real "play": no focus, no "watched")
-    static HOME_QUIET: Cell<bool> = const { Cell::new(false) };
-    /// when Home last came into view (its player waits a moment after that)
-    static HOME_SINCE: Cell<Option<Instant>> = const { Cell::new(None) };
-}
-
 /// the window is there to look at: not in the tray, not minimized
 pub fn on_screen(a: &AppWindow) -> bool {
     a.window().is_visible() && !a.window().is_minimized()
 }
 
-/// fill Home from the library (cheap; the big still is made once per latest clip in the background)
+/// fill Home from the library (cheap)
 fn home_fill(a: &AppWindow, lib: &Rc<library::LibModel>) {
     let h = a.global::<HomeState>();
     h.set_loading(lib.len() == 0 && lib.loading());
-    // 11 Nov 2026: Home card 0 = the clip on show (home_inbox.rs), so the code below (hero still, meta) follows it
+
     let refill: Rc<dyn Fn()> = {
         let (w, l) = (a.as_weak(), lib.clone());
         Rc::new(move || {
@@ -685,105 +690,7 @@ fn home_fill(a: &AppWindow, lib: &Rc<library::LibModel>) {
     home_inbox::fill(a, lib, refill);
     h.set_empty_key(hdr_home::empty_key(hdr_home::first_key(library::echo_settings().as_ref().and_then(|s| s.get("hotkeys")))).into());
     hdr_home::charm(a, lib); // 10 Nov: milestones + "On this day" follow the list
-    // the latest clip: "1 hour ago · 58.8 MB · FiveM" + its picture
-    let Some(idx) = lib.index_at(library::HOME_BASE) else { return };
-    let c = lib.clip(idx);
-    // (the line under the title, "FiveM · 32 min ago", is set by home_inbox::fill)
-    let have = HERO.with(|x| {
-        let x = x.borrow();
-        (x.0 == c.path).then(|| x.1.clone()).flatten()
-    });
-    match have {
-        Some(img) => h.set_hero(img),
-        None => {
-            // the card picture at once (small), a sharp 1600 px still from ffmpeg when it's ready (Echo's hero_frame)
-            h.set_hero(lib.thumb_img(idx).unwrap_or_default());
-            if HERO.with(|x| x.borrow().0 == c.path) {
-                return; // already being made
-            }
-            let (path, w) = (c.path.clone(), a.as_weak());
-            let stamp = c.mtime.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-            let dir = std::env::temp_dir().join("echo-proto-hero");
-            // "-first": the still is the clip's first picture (the older "-start" files were half a second in)
-            let out = dir.join(format!("{}-{stamp}-first.jpg", path.file_stem().unwrap_or_default().to_string_lossy()));
-            // 11 Nov 2026 (the preview looked like 360p): without ffmpeg yet (a first start still
-            // downloads it) this used to mark the still as "being made" and stop - Home kept the small card picture
-            // for good. Now a still already on disk is used without ffmpeg, and with neither, the next fill tries again.
-            let ff = sheets::ffmpeg();
-            if ff.is_none() && !out.exists() {
-                return;
-            }
-            // 12 Nov 2026: a cloud-only clip has no file here - its sharp still comes from the cloud copy
-            // over the streaming server (Home's player streams it from there anyway); before, Home kept the small card
-            // picture stretched big. Not ready yet: Home is filled again once the stream address is there.
-            let input = if c.path.exists() || c.cloud.is_none() || out.exists() {
-                c.path.clone()
-            } else {
-                let (w2, l2) = (a.as_weak(), lib.clone());
-                if !cloud::play_ready(&c.path, move || if let Some(a) = w2.upgrade() { home_fill(&a, &l2) }) {
-                    return;
-                }
-                let u = cloud::play_path(&c.path);
-                if !u.to_string_lossy().starts_with("http") {
-                    return; // not streamable (signed out, not in the cloud): the card picture stays
-                }
-                u
-            };
-            HERO.with(|x| *x.borrow_mut() = (c.path.clone(), None));
-            std::thread::spawn(move || {
-                let _ = std::fs::create_dir_all(&dir);
-                if let (false, Some(ff)) = (out.exists(), ff) {
-                    let mut cmd = std::process::Command::new(&ff);
-                    #[cfg(windows)]
-                    {
-                        use std::os::windows::process::CommandExt;
-                        cmd.creation_flags(0x0800_0000);
-                    }
-                    let _ = cmd
-                        .args(["-hide_banner", "-loglevel", "error", "-y", "-ss", &hdr_home::HOME_AT.to_string(), "-i"])
-                        .arg(&input)
-                        .args(["-frames:v", "1", "-vf", "scale=w='min(iw,1920)':h=-2:flags=lanczos", "-q:v", "2"]) // 11 Nov 2026: full clip width (was 1600 px)
-                        .arg(&out)
-                        .stdin(std::process::Stdio::null())
-                        .output();
-                }
-                let Some(px) = library::decode(&out) else {
-                    // no still came out: let the next fill try again (instead of "being made" for good)
-                    let _ = slint::invoke_from_event_loop(move || {
-                        HERO.with(|x| {
-                            let mut x = x.borrow_mut();
-                            if x.0 == path && x.1.is_none() {
-                                *x = (PathBuf::new(), None);
-                            }
-                        });
-                    });
-                    return;
-                };
-                let _ = slint::invoke_from_event_loop(move || {
-                    let img = slint::Image::from_rgb8(px);
-                    let still_latest = HERO.with(|x| {
-                        let mut x = x.borrow_mut();
-                        if x.0 == path {
-                            x.1 = Some(img.clone());
-                            true
-                        } else {
-                            false
-                        }
-                    });
-                    if let (true, Some(a)) = (still_latest, w.upgrade()) {
-                        // 13 Nov 2026: Home's paused player shows it too while it waits for mpv's picture (was the card picture)
-                        let ps = a.global::<Play>();
-                        if ps.get_inline() && a.get_player_open() && ps.get_poster_on() {
-                            ps.set_poster(img.clone());
-                        }
-                        a.global::<HomeState>().set_hero(img);
-                    }
-                });
-            });
-        }
-    }
 }
-
 /// 12 Nov 2026: Echo is the window in front right now (Windows: asked from the system - WIN_FOCUSED starts as true and
 /// only follows focus events, which a window shown without activation never gets). Elsewhere: WIN_FOCUSED.
 fn echo_in_front(win: &slint::Window) -> bool {
@@ -1054,13 +961,7 @@ fn main() {
                 a.set_empty_title("Nothing here".into());
                 a.set_empty_text("No clips match this search or filter.".into());
             }
-            let total = storage::on_this_pc(&lib);
-            let cap_gb = storage::CAP_GB.load(std::sync::atomic::Ordering::Relaxed);
-            a.set_storage_used(library::fmt_size(total).into()); // 29 Nov 2026: no " used" - it sits next to the meter
-            a.set_storage_cap(if cap_gb > 0 { format!("of {}", library::fmt_size(cap_gb * 1_000_000_000)) } else { "no limit".into() }.into());
-            // 10 Nov: the status card's hover panel
-            a.set_local_limit(if cap_gb > 0 { library::fmt_size(cap_gb * 1_000_000_000) } else { "No limit".into() }.into());
-            a.set_storage_frac(if cap_gb > 0 { total as f32 / (cap_gb as f32 * 1e9) } else { (total as f32 / 50e9).min(1.0) });
+            storage::meter(&a);
             a.set_picked_n(lib.picked.borrow().len() as i32);
             a.global::<Lib>().set_picking(!lib.picked.borrow().is_empty());
             a.set_factive(ModelRc::new(VecModel::from(lib.factive())));
@@ -1394,6 +1295,9 @@ fn main() {
                     lib.move_folder_bg(&folder.clone(), &new.clone(), move |r| {
                         let Some(a) = w.upgrade() else { return };
                         let (a, lib) = (&a, l2);
+                        if r.is_ok() {
+                            lib.own_icons_follow(&folder, &new);
+                        }
                         match r {
                             Ok(_) if merge => toast(a, format!("Merged \"{folder}\" into \"{new}\"")),
                             Ok(_) => toast(a, format!("Renamed to \"{leaf}\"")),
@@ -1427,6 +1331,21 @@ fn main() {
                 "open" => {
                     let d = root.join(folder.as_str());
                     open_folder(std::path::Path::new(&d));
+                }
+                "icon" => {
+                    let (w, sync) = (w.clone(), sync.clone());
+                    lib_pick::pick_file_ui("Pick an icon", "Pictures", &["png", "jpg", "jpeg", "webp"], move |p| {
+                        if let (Err(e), Some(a)) = (library::LibModel::set_own_icon(&folder, Some(&p)), w.upgrade()) {
+                            toast(&a, e);
+                        }
+                        sync(true);
+                    });
+                }
+                "iconoff" => {
+                    if let Err(e) = library::LibModel::set_own_icon(&folder, None) {
+                        toast(&a, e);
+                    }
+                    sync(true);
                 }
                 "delete" => {
                     match lib.delete_folder(&folder) {
@@ -1517,9 +1436,12 @@ fn main() {
             s.set_qmin(qmin.into());
             s.set_qclip(qclip.into());
             s.set_qcliplbl(lbl.into());
-            s.set_themes(settings::theme_cards(&st.s("theme"), &st.s("theme_accent"), &st.s("theme_bg"), &st.s("theme_hi")));
+            s.set_themes(settings::theme_cards(&st));
             settings::apply(&m, &mut inner.borrow_mut(), boxes);
             setup::refresh(&a, &st);
+            if a.global::<Ed>().get_open() {
+                s.set_cap_rows(st.boxes_of("captions").into_iter().next().map(|b| ModelRc::new(VecModel::from(b.3))).unwrap_or_default());
+            }
             // the header pills follow the hotkeys
             a.set_hotkeys(ModelRc::new(VecModel::from(hotkey_pills(Some(&serde_json::Value::Object(st.v.clone()))))));
             apply_theme(&a, &st);
@@ -1632,6 +1554,12 @@ fn main() {
     }
     {
         app.global::<S>().on_once(|key| lib_fx::once(&key));
+        let (w, st) = (app.as_weak(), store.clone());
+        app.global::<S>().on_live(move |key, v| {
+            if let Some(a) = w.upgrade() {
+                look::live(&a, &st.borrow(), &key, v);
+            }
+        });
         let (w, store, r) = (app.as_weak(), store.clone(), srefresh.clone());
         app.global::<S>().on_act(move |act| {
             let Some(a) = w.upgrade() else { return };
@@ -1771,13 +1699,36 @@ fn main() {
         });
     }
     {
+        app.set_names_off(lib_fx::ui_get("names_off") == serde_json::Value::Bool(true));
+        app.on_set_names_off(|off| lib_fx::ui_set("names_off", if off { serde_json::Value::Bool(true) } else { serde_json::Value::Null }));
+        // Record and the microphone, in the menu under the recording status
+        let g = app.global::<Rcd>();
+        let w = app.as_weak();
+        g.on_act(move |what| if let Some(a) = w.upgrade() { a.invoke_rec_act(what) });
+        let w = app.as_weak();
+        g.on_set(move |key, v| if let Some(a) = w.upgrade() { a.global::<S>().invoke_set(key, v) });
+        let w = app.as_weak();
+        g.on_set_vol(move |v| if let Some(a) = w.upgrade() {
+            a.global::<Rcd>().set_vol(v);
+            a.global::<S>().invoke_set("mic_volume".into(), v.to_string().into());
+        });
+    }
+    {
         let (w, sref) = (app.as_weak(), srefresh.clone());
         app.on_page(move |p| {
             if let Some(a) = w.upgrade() {
                 if p == "Home" {
                     uistall::mark("Home opened");
                     // on a Community page: the own Home. From the Library or Settings: the page that was open before
+                    // no Home (Settings > Appearance): the library is the first page
+                    if !home_inbox::on() {
+                        if a.get_view() == "home" { copy::home::close(&a); }
+                        a.invoke_pick_filter("all".into());
+                        a.invoke_focus_library();
+                        return;
+                    }
                     let page = if a.get_view() == "home" { copy::home::close(&a); None } else { community::state::with(|s| s.come_back()) };
+                    if a.get_view() != "home" { home_inbox::opened(); }
                     a.set_view("home".into());
                     if let Some(lib) = LIB.with(|l| l.borrow().clone()) {
                         home_fill(&a, &lib);
@@ -1909,7 +1860,7 @@ fn main() {
                         }
                     }
                 }
-                if s.player == Some(d.key) {
+                if s.player == Some(d.key) && pl_mons::strip_of() == 0 {
                     sheet_tiles::set(&a.global::<Play>(), img, d.tw as i32, d.th as i32);
                 }
             });
@@ -1939,7 +1890,7 @@ fn main() {
                     if need_px {
                         let c = lib.clip(idx);
                         if cloud::play_ready(&c.path, || {}) {
-                            let _ = tx.send(sheets::Job { key: idx, clip: cloud::play_path(&c.path), echo_sheet: c.scrub(), dur: c.dur.unwrap_or(0.0) });
+                            let _ = tx.send(sheets::Job { key: idx, clip: cloud::play_path(&c.path), echo_sheet: c.scrub(), dur: c.dur.unwrap_or(0.0), mon: None });
                         }
                     }
                     r
@@ -1954,7 +1905,7 @@ fn main() {
                         return None; // its stream address is being worked out (worker)
                     }
                     if sheets::first_ask(idx) {
-                        let _ = tx.send(sheets::Job { key: idx, clip: cloud::play_path(&c.path), echo_sheet: c.scrub(), dur: c.dur.unwrap_or(0.0) });
+                        let _ = tx.send(sheets::Job { key: idx, clip: cloud::play_path(&c.path), echo_sheet: c.scrub(), dur: c.dur.unwrap_or(0.0), mon: None });
                     }
                     None
                 }
@@ -1995,7 +1946,7 @@ fn main() {
                 if sheets::ready(&c.scrub(), &c.path) { let _ = ask2(idx); } // made when it opens
                 // 9 Nov: the real clip, like Echo on Windows (was the 60-picture flipbook)
                 if c.cloud.is_none() && HOVER_PLAY.load(std::sync::atomic::Ordering::Relaxed) {
-                    hover_vid::start(&a, row, c.path.clone(), hover_vid::size_for(&a, row));
+                    hover_vid::start(&a, row, c.path.clone(), hover_vid::size_for(&a));
                 }
                 let w3 = w2.clone();
                 fs2.start(slint::TimerMode::SingleShot, Duration::from_secs(20), move || {
@@ -2081,11 +2032,7 @@ fn main() {
             // a Home card: play it at its spot in the library view (prev / next walk the view)
             let row = lib.view_row_of(idx).map(|r| r as i32).unwrap_or(row);
             let c = lib.clip(idx);
-            let quiet = HOME_QUIET.with(|q| q.get());
-            if !quiet {
-                hdr_home::home_still_cancel(); // a clip played for real: Home's still waits no more
-                cleanup::opened(&lib.thumbs_dir, &c.name); // cleanup: "Not watched in 90+ days" needs the last play
-            }
+            cleanup::opened(&lib.thumbs_dir, &c.name); // cleanup: "Not watched in 90+ days" needs the last play
             let mut p = p.borrow_mut();
             sn(&mut p);
             p.open = true;
@@ -2099,17 +2046,7 @@ fn main() {
             p.info_done = false;
             let pl = a.global::<Play>();
             pl.set_title(c.shown.as_str().into());
-            // 12 Nov 2026: in Home's picture its sharp still (the same frame mpv waits on), not the small card picture
-            let sharp = match HERO.with(|x| x.borrow().clone()) {
-                (hp, Some(img)) if pl.get_inline() && hp == c.path => Some(img),
-                _ => None,
-            };
-            let thumb = sharp.clone().or_else(|| lib.thumb_img(idx));
-            // 13 Nov 2026: Home's picture keeps showing its still (or the card picture while the sharp one is made)
-            // until the video's first frame - not black (Linux: arrowing through Home's clips showed black)
-            let keep_still = sharp.is_some() || pl.get_inline(); // (the sharp still replaces the card picture when it's made: home_fill)
-            pl.set_poster(if keep_still { thumb.unwrap_or_default() } else { slint::Image::default() });
-            pl.set_poster_on(true);
+            pl.set_poster(slint::Image::default());            pl.set_poster_on(true);
             pl.set_snap(true);
             pl_clock::put(&pl, 0.0);
             pl.set_paused(false);
@@ -2152,133 +2089,22 @@ fn main() {
                 sheet_tiles::set(&pl, img, tw, th);
             }
             a.set_player_open(true);
-            // also inside Home's picture: the player's keys (S cuts, T / I / O trim, J / L, K, ...); ← / → there
-            // are Home's other clips (player.slint). Only loaded there, paused: Home keeps its keys.
-            if quiet {
-                focus::home(&a);
-            } else {
-                a.invoke_focus_player();
-            }
-            a.window().request_redraw(); // mpv starts / loads the file in the render hook
+            a.invoke_focus_player();            a.window().request_redraw(); // mpv starts / loads the file in the render hook
             // extras AFTER the video starts: opening stays instant
             let (w2, ask2) = (w.clone(), ask.clone());
             // (a cloud clip after 6 s - its seek pictures read the stream too, the video goes first)
-            let soon = if c.cloud.is_some() { 6000 } else if a.global::<Play>().get_inline() && sheets::ready(&c.scrub(), &c.path) { 0 } else if a.global::<Play>().get_inline() { 1500 } else { 400 }; // Home: at once, or after its first picture when they have to be made
+            let soon = if c.cloud.is_some() { 6000 } else { 400 };
             slint::Timer::single_shot(Duration::from_millis(soon), move || {
                 let Some(a) = w2.upgrade() else { return };
                 if SHEETS.with(|s| s.borrow().player) != Some(idx) {
                     return;
                 }
-                if let Some((img, tw, th)) = ask2(idx) {
+                if let Some((img, tw, th)) = ask2(idx).filter(|_| pl_mons::strip_of() == 0) {
                     sheet_tiles::set(&a.global::<Play>(), img, tw, th);
                 }
             });
         })
     };
-    // 12 Nov 2026 (paused and playing must look the same, and the paused picture was less sharp than the
-    // player's): Home's clip sits LOADED and PAUSED in Home's picture, at the
-    // moment Home's still shows - video + filmstrip + bar, the real frame at full size; play starts it right there,
-    // nothing moves. `start` = play it now (Home's play), else only load it paused.
-    let home_load: Rc<dyn Fn(&AppWindow, bool)> = {
-        let (p, lib, play) = (player.clone(), lib.clone(), play.clone());
-        Rc::new(move |a: &AppWindow, start: bool| {
-            let Some(idx) = lib.index_at(library::HOME_BASE) else { return };
-            let c = lib.clip(idx);
-            HOME_QUIET.with(|q| q.set(!start));
-            a.global::<Play>().set_inline(true);
-            a.global::<Play>().set_inline_active(start);
-            play(library::HOME_BASE as i32);
-            HOME_QUIET.with(|q| q.set(false));
-            if !start {
-                // 12 Nov 2026 (back on Home it showed 0:00 but kept the old spot): always a fresh load from the
-                // start - mpv itself is there; the time and the playhead only come from mpv (play() starts them at 0)
-                hdr_home::home_still_later(a, &p, c.path.clone(), hdr_home::HOME_AT);
-                a.global::<Play>().set_paused(true);
-            }
-        })
-    };
-    // 12 Nov 2026: Home's player in FULLSCREEN, ← at the very start / → at the very end = Home's previous / next
-    // clip (the same as Home's ‹ ›), loaded in the same player: it stays fullscreen, starts at 0:00, playing or paused as
-    // before. Nothing at the first / last clip.
-    let home_edge: Rc<dyn Fn(&AppWindow, bool)> = {
-        let (p, lib, play) = (player.clone(), lib.clone(), play.clone());
-        Rc::new(move |a: &AppWindow, forward: bool| {
-            let hs = a.global::<HomeState>();
-            if (forward && !hs.get_can_next()) || (!forward && !hs.get_can_prev()) {
-                return;
-            }
-            let ps = a.global::<Play>();
-            let was_paused = ps.get_paused();
-            if home_inbox::act(a, &lib, if forward { "next" } else { "prev" }) {
-                home_fill(a, &lib);
-            }
-            let Some(idx) = lib.index_at(library::HOME_BASE) else { return };
-            let path = lib.clip(idx).path.clone();
-            ps.set_inline(true);
-            ps.set_inline_active(true);
-            play(library::HOME_BASE as i32);
-            if was_paused {
-                let mut pb = p.borrow_mut();
-                pb.pending = Some((path, 0.0));
-                pb.start_paused = true;
-                ps.set_paused(true);
-            }
-        })
-    };
-    // ... loaded while Home shows a clip (a local file) in a visible window, let go when Home is left / hidden, a
-    // dialog or the editor opens; a new clip on show (pager, a new recording) is loaded instead unless it's playing
-    let home_tick: Rc<dyn Fn(&AppWindow)> = {
-        let (p, lib, hl) = (player.clone(), lib.clone(), home_load.clone());
-        Rc::new(move |a: &AppWindow| {
-            let a = a.clone_strong();
-            let ps = a.global::<Play>();
-            let ed = a.global::<Ed>();
-            let idx = lib.index_at(library::HOME_BASE);
-            let minimized = {
-                use slint::winit_030::WinitWindowAccessor;
-                a.window().with_winit_window(|w| w.is_minimized() == Some(true)).unwrap_or(false)
-            };
-            let shown = a.get_view() == "home"
-                && a.global::<Co>().get_page().is_empty()
-                && a.window().is_visible()
-                && !minimized // minimized: let mpv go (nothing drawn, nothing kept)
-                && !ed.get_open()
-                && !ed.get_opening()
-                && !a.global::<Dlg>().get_open();
-            let on_pc = shown && idx.is_some_and(|i| lib.clip(i).path.is_file());
-            let (open, clip) = {
-                let pb = p.borrow();
-                (pb.open, pb.clip)
-            };
-            // 30 Nov 2026: starting mpv takes 65-370 ms on this thread, so right after Home opens it froze the page;
-            // the player now waits until Home has been open 0.4 s, or the mouse is on the clip (the still and IdleBar show meanwhile)
-            let since = HOME_SINCE.with(|s| {
-                if !shown {
-                    s.set(None);
-                } else if s.get().is_none() {
-                    s.set(Some(Instant::now()));
-                }
-                s.get()
-            });
-            // mpv running already (Home again, after a clip): nothing to wait for
-            let settled = p.borrow().mpv.is_some() || a.global::<HomeState>().get_hero_hover() || since.is_some_and(|t| t.elapsed() >= Duration::from_millis(400));
-            let now = home_play::Now { shown, on_pc, settled, open, inline: ps.get_inline(), full: ps.get_full(), started: ps.get_inline_active(), same: clip == idx, behind: hdr_home::long_behind(&a), touched: ps.get_trimming() || ps.get_h0() >= 0.0 };
-            match home_play::next(now) {
-                home_play::Next::Load => hl(&a, false),
-                home_play::Next::Close => ps.invoke_close(),
-                home_play::Next::Nothing => {}
-            }
-        })
-    };
-    {
-        let (w, tick) = (app.as_weak(), home_tick.clone());
-        let t = Box::leak(Box::new(slint::Timer::default()));
-        t.start(slint::TimerMode::Repeated, Duration::from_millis(400), move || {
-            if let Some(a) = w.upgrade() {
-                tick(&a);
-            }
-        });
-    }
     // Save copy / Replace open a clip like a fresh one (Replace: its old seek pictures are dropped first)
     {
         let (lib, play) = (lib.clone(), play.clone());
@@ -2322,106 +2148,23 @@ fn main() {
                     home_fill(&a, &lib);
                 }
             }
-            if let Some(a) = UI.with(|u| u.borrow().as_ref().and_then(|w| w.upgrade())) {
-                // 11 Nov 2026: Home's big picture plays right there; any other card opens the normal player
-                a.global::<Play>().set_inline(row as usize == library::HOME_BASE && a.get_view() == "home");
-            }
+
             play(row);
         });
     }
 
     // ---------- Home's buttons ----------
     {
-        let (w, lib, tf, hl, pp, tick) = (app.as_weak(), lib.clone(), toggle_fav.clone(), home_load.clone(), player.clone(), home_tick.clone());
+        let (w, lib) = (app.as_weak(), lib.clone());
         app.global::<HomeState>().on_act(move |what| {
             let Some(a) = w.upgrade() else { return };
-            // 11 Nov 2026 (Home Inbox): sending / editing / playing the clip on show = it isn't new any more
-            if matches!(what.as_str(), "play" | "copy" | "link" | "edit" | "cap") || what.starts_with("copy:") {
-                home_inbox::touched(&lib);
+            if what == "library" {
+                a.invoke_pick_filter("all".into());
+            } else if home_inbox::act(&a, &lib, &what) {
+                home_fill(&a, &lib);
             }
-            // 11 Nov 2026: the clip plays inside Home's picture - another clip, Delete, the editor or the library
-            // stop it first
-            let inline_on = a.global::<Play>().get_inline() && a.get_player_open();
-            if inline_on && (matches!(what.as_str(), "prev" | "next" | "keep" | "del" | "library" | "edit" | "cap") || what.starts_with("shelf:") || what.starts_with("up:")) {
-                a.global::<Play>().invoke_close();
-            }
-            match what.as_str() {
-                "play" => {
-                    hover_vid::stop(&a); // the player takes over: no second decoder on the same clip
-                    // already loaded (paused) in the picture: just play it there; else load it playing
-                    let here = a.get_player_open() && a.global::<Play>().get_inline() && pp.borrow().clip == lib.index_at(library::HOME_BASE);
-                    if here {
-                        if a.global::<Play>().get_paused() {
-                            a.global::<Play>().invoke_toggle_pause();
-                        }
-                        a.global::<Play>().set_inline_active(true);
-                    } else {
-                        hl(&a, true);
-                    }
-                }
-                "library" => a.invoke_pick_filter("all".into()),
-                "post" => {
-                    if let Some(i) = lib.index_at(library::HOME_BASE) {
-                        copy::post::one(&a, i);
-                    }
-                }
-                // 10 Nov: "copy:<size>" = a size from the ▾ menu (home.slint CopyMenuBody)
-                w if w == "copy" || w.starts_with("copy:") => {
-                    if cloud::home_needs_local(&a, w) {
-                        return; // download first, then copy
-                    }
-                    if let Some(c) = lib.index_at(library::HOME_BASE).map(|i| lib.clip(i)) {
-                        copy::copy_clip_ui(&a, c.path.clone(), c.thumbs.clone(), w.strip_prefix("copy:").unwrap_or_else(|| copy_home::size()));
-                    }
-                }
-                "link" => {
-                    if let Some(i) = lib.index_at(library::HOME_BASE) {
-                        cloud::menu(&a, i, true); // the link menu like the Library's Share (was: a link at once)
-                    }
-                }
-                "edit" | "cap" => {
-                    if cloud::home_needs_local(&a, what.as_str()) {
-                        return; // download first, then the editor
-                    }
-                    if let Some(i) = lib.index_at(library::HOME_BASE) {
-                        open_editor(i);
-                        if what.as_str() == "cap" {
-                            edui::act_when_open(&a, "cap"); // waits for the editor (it may ask first)
-                        }
-                    }
-                }
-                // 11 Nov 2026 (Home Inbox): Keep = star it (if it isn't yet) + the next clip; the pager; Delete; a shelf
-                "keep" => {
-                    if let Some(i) = home_inbox::current(&lib) {
-                        if !lib.favs.borrow().contains(&lib.clip(i).name) {
-                            tf(i);
-                        }
-                    }
-                    if home_inbox::act(&a, &lib, "keep") {
-                        home_fill(&a, &lib);
-                    }
-                }
-                w if w.starts_with("shelf:") => home_inbox::open_shelf(&a, &w["shelf:".len()..]),
-                // 29 Nov 2026: a clip in Home's "Up next" - in the pager's list it becomes the clip on show, else it plays
-                w if w.starts_with("up:") => {
-                    if home_inbox::act(&a, &lib, w) {
-                        home_fill(&a, &lib);
-                    } else if let Ok(k) = w[3..].parse::<usize>() {
-                        a.global::<Lib>().invoke_open((library::HOME_BASE + k) as i32, false);
-                    }
-                }
-                "show" => {} // Home came on screen: the check below loads its clip
-                w => {
-                    if home_inbox::act(&a, &lib, w) {
-                        home_fill(&a, &lib);
-                    }
-                }
-            }
-            // Home's player ready at once after entering Home, the pager, Keep or Delete (not on the next 400 ms check)
-            tick(&a);
         });
-    }
-    // 10 Nov: the status card's hover panel - "Manage cloud storage" = Settings > Cloud + its space manager
+    }    // 10 Nov: the status card's hover panel - "Manage cloud storage" = Settings > Cloud + its space manager
     {
         let w = app.as_weak();
         app.on_manage_cloud(move || {
@@ -2497,7 +2240,6 @@ fn main() {
                     a.window().set_fullscreen(false);
                 }
                 let pl = a.global::<Play>();
-                pl.set_inline(false);
                 pl.set_frame(slint::Image::default());
                 sheet_tiles::clear(&pl); // sheet + its 60 pictures (their textures go with them)
                 a.window().request_redraw(); // lets the render hook free the video texture
@@ -2518,9 +2260,6 @@ fn main() {
                         m.command(&["seek", &format!("{t:.3}"), "absolute+exact"]);
                         m.set("pause", "no");
                         pl.set_paused(false);
-                        if pl.get_inline() {
-                            pl.set_inline_active(true);
-                        }
                         pl.set_snap(true);
                         pl_clock::put(&pl, if d > 0.0 { (t / d) as f32 } else { 0.0 });
                     }
@@ -2531,10 +2270,7 @@ fn main() {
                 if let Some(a) = w.upgrade() {
                     let pl = a.global::<Play>();
                     pl.set_paused(!paused);
-                    // 12 Nov 2026: Home's paused clip started in its picture: the player's keys from now on
-                    if paused && pl.get_inline() {
-                        pl.set_inline_active(true);
-                    }
+
                     // stop gliding at once: show where it really is
                     let pos = m.get_f64("time-pos").unwrap_or(0.0);
                     if p.duration > 0.0 {
@@ -2542,6 +2278,49 @@ fn main() {
                         pl_clock::put(&pl, (pos / p.duration).clamp(0.0, 1.0) as f32);
                     }
                 }
+            }
+        });
+    }
+    // Space or the left button held on the video: twice as fast until it's let go (30 Dec 2026)
+    {
+        let (w, p) = (app.as_weak(), player.clone());
+        let before: std::cell::Cell<Option<(f32, bool)>> = Default::default();
+        pl.on_hold_fast(move |on| {
+            let Some(a) = w.upgrade() else { return };
+            let pl = a.global::<Play>();
+            let p = p.borrow();
+            let Some(m) = p.mpv.as_ref() else { return };
+            let to = |x: f32| {
+                m.set("speed", &format!("{x}"));
+                pl.set_speed(x);
+                pl.set_speed_pos(speed::pos(x as f64));
+            };
+            if on {
+                if pl.get_fast() || m.get("eof-reached").as_deref() == Some("yes") {
+                    return;
+                }
+                let paused = m.get("pause").as_deref() == Some("yes");
+                before.set(Some((pl.get_speed(), paused)));
+                to(speed::held(pl.get_speed()));
+                if paused {
+                    m.set("pause", "no");
+                    pl.set_paused(false);
+                }
+            } else {
+                let Some((x, paused)) = before.take() else { return };
+                to(x);
+                if paused {
+                    m.set("pause", "yes");
+                    pl.set_paused(true);
+                }
+            }
+            pl.set_fast(on);
+            if m.own_window() {
+                // in the window's own px: as small in fullscreen as in the player
+                let (sf, num) = (a.window().scale_factor() as f64, |k: &str| m.val_f64(k).filter(|v| *v > 1.0));
+                let (vw, vh) = (num("osd-width").unwrap_or(1280.0) / sf, num("osd-height").unwrap_or(720.0) / sf);
+                let (text, rx, ry) = (speed::pill(pl.get_speed(), vw), format!("{vw:.0}"), format!("{vh:.0}"));
+                edui::ov(m, &if on { ["osd-overlay", "62", "ass-events", &text, &rx, &ry, "1", "no", "no"].to_vec() } else { ["osd-overlay", "62", "none", ""].to_vec() });
             }
         });
     }
@@ -2576,40 +2355,8 @@ fn main() {
         });
     }
     {
-        let (w, p, edge) = (app.as_weak(), player.clone(), home_edge.clone());
+        let (w, p) = (app.as_weak(), player.clone());
         pl.on_seek_rel(move |s| {
-            // Home's player in fullscreen: a press at the edge changes clip; one that would cross it lands on it first
-            // (so the next press is the one that changes clip - no skipping by accident)
-            if let Some(a) = w.upgrade().filter(|a| a.global::<Play>().get_full() && a.global::<Play>().get_inline()) {
-                let step = {
-                    let pb = p.borrow();
-                    pb.mpv.as_ref().map(|m| {
-                        let pos = m.get_f64("time-pos").unwrap_or(0.0);
-                        let dur = m.get_f64("duration").unwrap_or(pb.duration);
-                        let eof = m.get("eof-reached").as_deref() == Some("yes");
-                        (pos, dur, eof)
-                    })
-                };
-                if let Some((pos, dur, eof)) = step {
-                    if s > 0.0 && (eof || pos >= dur - 0.1) {
-                        return edge(&a, true);
-                    }
-                    if s < 0.0 && pos <= 0.1 {
-                        return edge(&a, false);
-                    }
-                    let to = (pos + s as f64).clamp(0.0, (dur - 0.05).max(0.0));
-                    let pb = p.borrow();
-                    if let Some(m) = pb.mpv.as_ref() {
-                        m.command(&["seek", &format!("{to:.3}"), "absolute+exact"]);
-                    }
-                    if dur > 0.0 {
-                        let pl = a.global::<Play>();
-                        pl.set_snap(true);
-                        pl_clock::put(&pl, (to / dur) as f32);
-                    }
-                    return;
-                }
-            }
             let p = p.borrow();
             if let Some(m) = p.mpv.as_ref() {
                 m.command(&["seek", &format!("{s}"), "relative+exact"]);
@@ -2640,10 +2387,7 @@ fn main() {
     {
         let (p, play) = (player.clone(), play.clone());
         pl.on_prev(move || {
-            if let Some(a) = UI.with(|u| u.borrow().as_ref().and_then(|w| w.upgrade())).filter(|a| a.global::<Play>().get_inline()) {
-                a.global::<HomeState>().invoke_act("prev".into());
-                return;
-            }
+
             if UI.with(|u| u.borrow().as_ref().and_then(|w| w.upgrade())).is_some_and(|a| storage::step(&a, -1)) {
                 return;
             }
@@ -2656,10 +2400,7 @@ fn main() {
     {
         let (p, play, lib) = (player.clone(), play.clone(), lib.clone());
         pl.on_next(move || {
-            if let Some(a) = UI.with(|u| u.borrow().as_ref().and_then(|w| w.upgrade())).filter(|a| a.global::<Play>().get_inline()) {
-                a.global::<HomeState>().invoke_act("next".into());
-                return;
-            }
+
             if UI.with(|u| u.borrow().as_ref().and_then(|w| w.upgrade())).is_some_and(|a| storage::step(&a, 1)) {
                 return;
             }
@@ -2810,22 +2551,6 @@ fn main() {
                     return;
                 }
             }
-            // 12 Nov 2026: Esc / a click outside the clip playing in Home's picture: back to Home's paused frame
-            if what.as_str() == "inline-stop" {
-                {
-                    let pb = p.borrow();
-                    if let Some(m) = pb.mpv.as_ref() {
-                        m.set("pause", "yes");
-                        m.command(&["seek", &hdr_home::HOME_AT.to_string(), "absolute+exact"]);
-                    }
-                }
-                let ps = a.global::<Play>();
-                ps.set_paused(true);
-                ps.set_inline_active(false);
-                home_inbox::later::stopped();
-                a.invoke_focus_library();
-                return;
-            }
             // the bar's SPEED menu (11 Nov 2026): a step, the ticks or a typed value (speed.rs)
             if what.as_str().starts_with("speed") {
                 if let Some(x) = speed::parse(what.as_str()) {
@@ -2868,7 +2593,10 @@ fn main() {
     pl_mons::wire(&app, player.clone());
     pl_actions::wire_tags(&app, player.clone()); // Tags box suggestions + add on blur
     {
-        let (w, p, lt, ds) = (app.as_weak(), player.clone(), last_trim.clone(), drag_seek.clone());
+        // the picture under the end that moves, exact where this PC is quick enough, like the editor's play head. The clip stands still and
+        // is silent until the mouse lets go (30 Dec 2026: it went on playing and the picture jumped about)
+        let (w, p, lt, ds) = (app.as_weak(), player.clone(), last_trim.clone(), Rc::new(ed_play::head_seeker(player.clone())));
+        let held = std::cell::Cell::new(false);
         pl.on_trim_changed(move |dragging| {
             let Some(a) = w.upgrade() else { return };
             let pl = a.global::<Play>();
@@ -2882,9 +2610,18 @@ fn main() {
             if dragging {
                 // show the frame under the handle that moves (fast keyframe seek, paced: pl_seek.rs)
                 let f = pl_seek::trim_frame((t0, t1), (l0, l1));
+                if !held.replace(true) {
+                    m.set("pause", "yes");
+                    m.set("ab-loop-a", "no");
+                    m.set("ab-loop-b", "no");
+                    pl.set_paused(true);
+                }
                 ds.drag(f as f64 * d);
+                pl.set_snap(true);
+                pl_clock::put(&pl, f);
             } else {
                 ds.end();
+                m.seek_cancelled();
                 // play the selection on a loop (mpv's A-B loop), from its start
                 m.set("ab-loop-a", &format!("{:.3}", t0 as f64 * d));
                 m.set("ab-loop-b", &format!("{:.3}", t1 as f64 * d));
@@ -2892,6 +2629,10 @@ fn main() {
                 m.seek_sent(false);
                 m.command(&["seek", &format!("{:.3}", t0 as f64 * d), "absolute+exact"]);
                 { pl.set_snap(true); pl_clock::put(&pl, t0); } // the line is there at once (it caught up late, 21 Dec 2026)
+                if held.replace(false) {
+                    m.set("pause", "no");
+                    pl.set_paused(false);
+                }
             }
         });
     }
@@ -3388,8 +3129,6 @@ fn main() {
                                 let dlg = dlg || a.global::<Play>().get_cl_on();
                                 // 11 Nov 2026: Edit from Home / Library loads the clip in the hidden player - no video over the page
                                 let dlg = dlg || a.global::<Ed>().get_opening();
-                                // 12 Nov 2026: Home scrolled down (small window): the picture is partly under the top bar - parked
-                                let dlg = dlg || a.get_inl_hidden(); // (or Home was left)
                                 // a menu reaching over the video - parked too, a still of its picture shows (over.rs)
                                 let dlg = over::park_for_menu(&a, m, vw.is_shown()) || dlg;
                                 vw.show(!dlg && (pl.first_frame || (poster_up && !full) || (flip && !full && pl.swap)));
@@ -3402,7 +3141,7 @@ fn main() {
                                 } else {
                                     None
                                 };
-                                let sheet = SHEETS.with(|s| s.borrow().player_px.clone());
+                                let sheet = strip_px();
                                 pl.osd.update_preview(m, pv, sheet.as_ref(), sf, px(a.get_video_w()), px(a.get_video_h()));
                                 // a window that was hidden may not have taken mpv's last picture: if paused, ask
                                 // mpv to draw it again (playing = the next frame comes anyway)
@@ -3516,7 +3255,7 @@ fn main() {
                             }
                         }
                         if osd_on && !waiting {
-                            if let Some((k, px, tw, th)) = SHEETS.with(|s| s.borrow().player_px.clone()) {
+                            if let Some((k, px, tw, th)) = strip_px() {
                                 pl.osd.set_sheet(k, &px, tw, th);
                             }
                             let sf = a.window().scale_factor();
@@ -3859,6 +3598,9 @@ fn main() {
         });
     }
 
+    if home_inbox::starts_in_library() {
+        app.set_view("library".into());
+    }
     lib_cards::ed_home::at_start(&app);
     // test hook: ECHO_PAGE=settings:<section> (or settings:?<search>) opens the Settings page at start
     if let Ok(pg) = std::env::var("ECHO_PAGE") {

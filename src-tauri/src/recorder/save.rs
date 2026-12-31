@@ -533,10 +533,13 @@ impl Recorder {
         if test {
             return Ok(out);
         }
+        let picture = self.thumb(&out);
+        if let Some(f) = super::WRITTEN.get() { f(&out) }
+        log_line(&format!("save: in the library {:.1}s after the key", t0.elapsed().as_secs_f32()));
         if let Some(t) = crate::framesteps::clip_timing(ffmpeg(), Path::new(&out), 30) {
             log_line(&format!("save: frames {t}"));
         }
-        if let Ok(t) = self.thumb(&out) {
+        if let Ok(t) = picture {
             // a clip far longer than the time its pieces cover = audio and video timestamps split apart: restart for
             // the next one
             if t.duration > covered.max(seconds as f64) + 60.0 {

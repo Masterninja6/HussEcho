@@ -10,19 +10,6 @@ thread_local! {
     static TRAIL: RefCell<Trail> = RefCell::default();
 }
 
-/// Home's clip was loaded without anybody asking for it: Home keeps its keys, or the Community page over it
-pub fn home(a: &AppWindow) {
-    // (the Storage window over it: it loads again when the small player there closes, maybe in the middle of a word typed in the search)
-    if !a.global::<Ecm>().get_open() && a.global::<Co>().get_page().is_empty() {
-        a.invoke_focus_library();
-    }
-}
-
-/// Echo's player is "open" with the clip of the own Home, which lies hidden under a Community page
-pub fn under_community(a: &AppWindow) -> bool {
-    a.get_view() == "home" && !a.global::<Co>().get_page().is_empty() && a.global::<Play>().get_inline()
-}
-
 /// focus whatever is on top now: dialog, tour, editor, player, Settings, else the library / Home / Screenshots
 pub fn back(a: &AppWindow) {
     if a.global::<Dlg>().get_open() {
@@ -45,7 +32,7 @@ pub fn back(a: &AppWindow) {
         // letters must not reach the page behind (there K keeps and Delete deletes a clip)
         let e = a.global::<Ecm>();
         e.set_refocus(e.get_refocus() + 1);
-    } else if a.get_player_open() && !under_community(a) {
+    } else if a.get_player_open() {
         a.invoke_focus_player();
     } else if a.global::<Pg>().get_open() && (a.get_view() == "settings" || a.get_view() == "home" && !a.global::<Co>().get_page().is_empty()) {
         // a person's page lies over Settings, or is one of Community's: Esc, Space and the arrows are its own
@@ -102,7 +89,7 @@ fn shut(a: &AppWindow) -> bool {
         play.invoke_toggle_full();
     } else if a.global::<Cc>().get_full() {
         a.global::<Cc>().invoke_act("full".into(), "".into());
-    } else if a.get_player_open() && !play.get_inline() {
+    } else if a.get_player_open() {
         let clip = crate::cloud_live::open_clip();
         play.invoke_close();
         TRAIL.with(|t| t.borrow_mut().clip = clip);
@@ -123,7 +110,7 @@ pub fn step(a: &AppWindow, to_last: bool) {
         return;
     }
     let over = a.global::<Dlg>().get_open() || a.global::<Ed>().get_open() || a.global::<Su>().get_open() || a.global::<Po>().get_step() > 0 || a.global::<Ch>().get_open();
-    if over || a.get_player_open() && !a.global::<Play>().get_inline() {
+    if over || a.get_player_open() {
         return;
     }
     if !to_last {
@@ -144,6 +131,7 @@ pub fn here() -> Place {
 /// can this page still be opened? (a folder may be gone, Community switched off)
 pub fn there(a: &AppWindow, p: &Place) -> bool {
     match p {
+        Place::Home => a.get_home_on(),
         Place::Page(_) => a.global::<Co>().get_on(),
         Place::Clips(f) => a.get_nav().iter().any(|n| n.id == f.as_str()),
         _ => true,

@@ -88,36 +88,6 @@ impl Store {
         r
     }
 
-    /// The setup's Auto-clips step: a switch per game (autopick.rs)
-    pub(super) fn auto_pick_rows(&self) -> Vec<R> {
-        let all = self.b("auto_clips");
-        let mut rows: Vec<R> = crate::autopick::offered()
-            .map(|s| {
-                let on = all && self.b(s.key);
-                R { key: format!("{}{}", crate::autopick::PRE, s.key), icon: game_icon_file(s.name), on, ..self.sw(s.key, s.name, &source_sub(s, on)) }
-            })
-            .collect();
-        rows.push(R { kind: "qnote", sub: "You can choose which moments are saved, and how long the clips are, in Settings › Auto-clips.".into(), ..Default::default() });
-        rows
-    }
-
-    /// The setup's Microphone step: game sound and mic together, only the problems in red, or one green line. The Flatpak records only
-    /// once the setup is done (one question of the desktop at a time), there the test would say "Not recording".
-    pub(super) fn sound_test_row(&self) -> Option<R> {
-        #[cfg(target_os = "linux")]
-        if echo_core::linuxutil::in_flatpak() && !echo_core::linuxutil::flatpak_may_record() {
-            return None;
-        }
-        let mut test = self.button("Self-test", "A short check that game sound and your mic get recorded.", "Run self-test", "selftest");
-        self_test_row(&mut test, true);
-        Some(test)
-    }
-}
-
-/// what stands under a game of the auto-clips: how Echo finds out, and before it what is missing or going on once it's switched on
-pub(super) fn source_sub(s: &crate::autoclip::Source, on: bool) -> String {
-    let st = if on { crate::autoclip::status(s.src) } else { String::new() };
-    if st.is_empty() { crate::i18n::tr(s.sub) } else { format!("{} · {}", crate::i18n::tr(&st), crate::i18n::tr(s.sub)) }
 }
 
 #[cfg(test)]
