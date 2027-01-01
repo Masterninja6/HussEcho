@@ -98,10 +98,7 @@ pub fn start(app: &AppWindow) {
     }
     // not right at the start: the installer that started this Echo may still be closing
     slint::Timer::single_shot(Duration::from_secs(15 * 60), || crate::lib_net::bg(crate::setup::clear_old_downloads, |_| ()));
-    // (HussEcho's installer writes over the old files, nothing lies next to them)
-    if echo_core::net::ORIGINAL {
-        slint::Timer::single_shot(Duration::from_secs(90), || crate::lib_net::bg(crate::updrun::tidy, |_| ()));
-    }
+    slint::Timer::single_shot(Duration::from_secs(90), || crate::lib_net::bg(crate::updrun::tidy, |_| ()));
     let w = app.as_weak();
     let t = slint::Timer::default();
     t.start(slint::TimerMode::Repeated, Duration::from_secs(60), move || {
@@ -345,11 +342,64 @@ pub mod swap {
         static LATER: RefCell<Option<slint::Timer>> = const { RefCell::new(None) };
     }
 
+    /// where a clicked update is, in the card: it stands there as long as Echo is busy with it
+    pub fn step(a: &AppWindow, title: &str, detail: &str, part: f32) {
+        let card = a.global::<Upd>();
+        card.set_step(title.into());
+        card.set_detail(detail.into());
+        card.set_part(part);
+    }
+
+    /// The new version lies ready next to this one: Restart uses it now, Done (or an Echo that ends) leaves it to the next start.
+    /// From the tray menu, without a window, a click means the restart.
+    pub fn installed(a: &AppWindow, version: &str) {
+        if let Some(stage) = READY.with(|x| x.borrow().as_ref().map(|r| r.stage.clone())) {
+            updrun::keep_for_start(version, &stage);
+        }
+        if !a.window().is_visible() || std::env::var_os("ECHO_UPDATE_CLICK").is_some() {
+            return finish(a, false);
+        }
+        let card = a.global::<Upd>();
+        step(a, &updrun::installed(version), updrun::RESTART_OR_DONE, -1.0);
+        card.set_busy(false);
+        card.set_done(true);
+        card.set_on(true);
+        if a.get_slim() {
+            crate::ask(a, &updrun::installed(version), updrun::RESTART_OR_DONE, &[("Done", "", ""), ("Restart", "go", "primary")], None, "go", |a, v, _| {
+                if v == "go" { restart(a) } else { a.global::<Upd>().invoke_done_clicked() }
+            });
+        }
+    }
+
+    /// Restart in the card. What lay ready may be gone meanwhile: then it's loaded again
+    pub fn restart(a: &AppWindow) {
+        let fits = READY.with(|x| x.borrow().as_ref().is_some_and(|r| crate::updswap::whole(&r.stage).is_ok()));
+        if fits {
+            return finish(a, false);
+        }
+        a.global::<Upd>().set_done(false);
+        crate::setup::install(a);
+    }
+
+    pub fn lies_ready(version: &str) -> bool {
+        READY.with(|x| x.borrow().as_ref().is_some_and(|r| r.version == version))
+    }
+
+    /// the version was taken back: nobody may get it at the next start either
+    pub fn forget(a: &AppWindow) {
+        updrun::keep_nothing();
+        a.global::<Upd>().set_done(false);
+        if let Some(old) = READY.with(|x| x.borrow_mut().take()) {
+            crate::lib_net::bg(move || std::fs::remove_dir_all(old.stage), |_| ());
+        }
+    }
+
     /// Update was clicked while Echo is busy with one: when that is the quiet one, it goes on as a clicked one
     pub fn click(a: &AppWindow) {
         if QUIETLY.with(|q| q.get()) {
             CLICKED.with(|c| c.set(true));
             a.global::<Upd>().set_btn("Updating…".into());
+            step(a, updrun::LOADING, "", -1.0);
         }
     }
 
@@ -387,10 +437,13 @@ pub mod swap {
         a.global::<Upd>().set_busy(true);
         let id = (!quiet).then(|| {
             a.global::<Upd>().set_btn("Updating…".into());
-            let id = crate::prog_box(&updrun::installing(version));
-            crate::prog_set(id, None, Some(updrun::STAYS_OPEN), Some(-1.0));
-            id
-        });
+            step(a, &updrun::installing(version), updrun::GO_ON, -1.0);
+            a.get_slim().then(|| {
+                let id = crate::prog_box(&updrun::installing(version));
+                crate::prog_set(id, None, Some(updrun::GO_ON), Some(-1.0));
+                id
+            })
+        }).flatten();
         updrun::note(version, None, true);
         let ready = Ready { version: version.to_string(), stage, setup: setup.to_path_buf() };
         let (w, new) = (a.as_weak(), ready.clone());
@@ -411,7 +464,8 @@ pub mod swap {
                         READY.with(|x| *x.borrow_mut() = Some(ready));
                         match busy.filter(|_| quiet) {
                             Some(why) => failed(&a, &version, true, &No::NotNow(why)),
-                            None => finish(&a, quiet),
+                            None if quiet => finish(&a, true),
+                            None => installed(&a, &version),
                         }
                     }
                     Err(no) => fall_back(&a, ready, quiet, no),
@@ -426,8 +480,10 @@ pub mod swap {
     pub fn resume(a: &AppWindow, version: &str, quiet: bool) -> bool {
         let fits = |r: &Ready| r.version == version && !updrun::off() && crate::updswap::whole(&r.stage).is_ok();
         let there = READY.with(|x| x.borrow().as_ref().is_some_and(fits));
-        if there {
-            finish(a, quiet);
+        if there && quiet {
+            finish(a, true);
+        } else if there {
+            installed(a, version);
         } else if let Some(old) = READY.with(|x| x.borrow_mut().take()) {
             crate::lib_net::bg(move || std::fs::remove_dir_all(old.stage), |_| ());
         }
@@ -486,6 +542,7 @@ pub mod swap {
     fn when_free(a: &AppWindow, then: impl FnOnce(&AppWindow) + 'static) {
         a.global::<Upd>().set_busy(true);
         a.global::<Upd>().set_btn("Updating…".into());
+        step(a, updrun::RESTARTING, "", -1.0);
         let recording = || crate::rec_core::rec().is_some_and(|r| r.session_secs().is_some());
         let at_work = || crate::notes::working() || !crate::cloud::idle() || echo_core::recorder::upload_running() || crate::perf::jobs_running();
         // an Echo that dies in its first minute, again and again, may not live to the end of a wait: this update is its way out
@@ -497,6 +554,7 @@ pub mod swap {
                 if !told.replace(true) {
                     echo_core::recorder::log_line("update: a recording runs - the update waits for it");
                     crate::toast(&a, updrun::AFTER_RECORD);
+                    a.global::<Upd>().set_detail(updrun::AFTER_RECORD.into());
                 }
                 return false;
             }
@@ -534,6 +592,7 @@ pub mod swap {
         let Some(ready) = READY.with(|x| x.borrow_mut().take()) else {
             return a.global::<Upd>().set_busy(false);
         };
+        updrun::keep_nothing();
         updrun::note(&ready.version, None, true);
         // it stands there until the new Echo opens
         let id = (!quiet).then(|| {
@@ -545,7 +604,7 @@ pub mod swap {
         crate::lib_net::bg(
             move || {
                 let _turn = updrun::files_turn();
-                updrun::exchange(&stage).map_err(No::Broken).and_then(|files| updrun::start_new(files, &stage))
+                updrun::exchange(&stage).map_err(No::Broken).and_then(|files| updrun::start_new(files, &stage, &[]))
             },
             move |r| match r {
                 // Echo recorded on and took clips until here: one that is being saved is waited for
@@ -611,6 +670,7 @@ pub mod swap {
         echo_core::recorder::log_line(&format!("update: {version} not installed, this Echo goes on - {why}"));
         let card = a.global::<Upd>();
         card.set_busy(false);
+        card.set_done(false);
         let click = clicked();
         if quiet && matches!(no, No::NotNow(_)) {
             no_try();

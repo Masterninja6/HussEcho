@@ -432,6 +432,34 @@ pub fn move_ui(a: &AppWindow, lib: &Rc<LibModel>, ids: Vec<usize>, folder: Strin
     }));
 }
 
+/// test hook: pressed, moved there in `ms` like a real mouse (every 8 ms), held for `hold` steps more (312 = 2.5 s), let go
+fn slow_drag(a: &AppWindow, [x, y, x2, y2, ms]: [f32; 5], hold: u64) {
+    use slint::platform::{PointerEventButton as B, WindowEvent as E};
+    let (win, w, n) = (a.window(), a.as_weak(), (ms as u64 / 8).max(1));
+    let at = move |k: f32| slint::LogicalPosition::new(x + (x2 - x) * k, y + (y2 - y) * k);
+    win.dispatch_event(E::PointerMoved { position: at(0.0) });
+    eprintln!("slowdrag: {}", crate::pl_mons::test_redraws());
+    win.dispatch_event(E::PointerPressed { position: at(0.0), button: B::Left });
+    let (w2, i, most, sum) = (w.clone(), std::cell::Cell::new(0u64), std::cell::Cell::new(0f64), std::cell::Cell::new(0f64));
+    let t = std::rc::Rc::new(slint::Timer::default());
+    let me = t.clone();
+    t.start(slint::TimerMode::Repeated, Duration::from_millis(8), move || {
+        let Some(a) = w2.upgrade() else { return };
+        i.set(i.get() + 1);
+        if i.get() <= n {
+            let t0 = std::time::Instant::now();
+            a.window().dispatch_event(E::PointerMoved { position: at(i.get() as f32 / n as f32) });
+            let took = t0.elapsed().as_secs_f64() * 1000.0;
+            most.set(most.get().max(took));
+            sum.set(sum.get() + took);
+            if i.get() == n { eprintln!("slowdrag: {n} moves, {:.2} ms each, the longest {:.1} ms", sum.get() / n as f64, most.get()); eprintln!("slowdrag: {}", crate::pl_mons::test_redraws()); }
+        } else if i.get() > n + hold {
+            a.window().dispatch_event(E::PointerReleased { position: at(1.0), button: B::Left });
+            me.stop();
+        }
+    });
+}
+
 /// test hook (11 Nov 2026): ECHO_CARD_SNAP=<folder> - every 1.5 s the window is drawn with take_snapshot (no screen
 /// needed: works for a test copy kept off screen) into <folder>/snap.png; a file <folder>/move.txt with "x y" (logical
 /// px, window coordinates) moves Slint's pointer there first (card hover without real input), "leave" = pointer out,
@@ -465,6 +493,20 @@ fn snap_hook(app: &AppWindow) {
                     win.dispatch_event(E::PointerMoved { position: at(i as f32 / 10.0) });
                 }
                 win.dispatch_event(E::PointerReleased { position: at(1.0), button: B::Left });
+            } else if let ("endgrab", [secs, after, x, y, x2, y2]) = (verb, &v[..]) {
+                // 31 Dec 2026: "endgrab secs after x y x2 y2" = it plays from `secs` before the clip's end, `after` ms later a drag of 0.4 s;
+                // err.txt says every 30 ms what is seen
+                let (w2, [x, y, x2, y2]) = (w.clone(), [*x, *y, *x2, *y2]);
+                crate::pl_mons::test_near_end(*secs as f64);
+                let (t0, t) = (std::time::Instant::now(), std::rc::Rc::new(slint::Timer::default()));
+                let me = t.clone();
+                t.start(slint::TimerMode::Repeated, Duration::from_millis(30), move || {
+                    eprintln!("watch {:5}: {}", t0.elapsed().as_millis(), crate::pl_mons::test_watch());
+                    if t0.elapsed().as_millis() > 4500 { me.stop(); }
+                });
+                slint::Timer::single_shot(Duration::from_millis(*after as u64), move || w2.upgrade().iter().for_each(|a| slow_drag(a, [x, y, x2, y2, 400.0], 0)));
+            } else if let ("slowdrag", [x, y, x2, y2, ms]) = (verb, &v[..]) {
+                slow_drag(&a, [*x, *y, *x2, *y2, *ms], 312);
             } else if let ("clickshot", [x, y, ms]) = (verb, &v[..]) {
                 // 7 Dec 2026: "clickshot x y ms" = a click, then a picture exactly ms later into shot-<ms>.png
                 // (what shows in the moment after a click - the 1.5 s pictures miss it)

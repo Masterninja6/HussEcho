@@ -41,6 +41,24 @@ impl Store {
             self.hk("shot", "Screenshot", "Save a full-size PNG in Screenshots, in your clips folder.", &self.s("screenshot_key")),
             self.hk("mute", "Mute mic", "Only in clips. Your voice chat still hears you.", &self.s("mic_mute_key")),
         ];
+        if cfg!(windows) {
+            let mut cam = self.hk("camera", "Camera", "You are in your clips while this is on. The key turns it on and off too. It is off when Echo starts.", &self.s("camera_key"));
+            (cam.col, cam.key2, cam.on2) = (true, "camera_on".into(), crate::camkey::on());
+            play.push(cam);
+            let (corner, b) = crate::pl_cam::spot(&self.s("cam_look"));
+            play.push(R {
+                kind: "campos",
+                key: "cam_corner".into(),
+                label: "Where your camera goes".into(),
+                sub: "Click a corner. For a place of your own, move the camera in a clip, then press New clips like this in its menu.".into(),
+                value: corner.into(),
+                num: b.0 as f32,
+                min: b.1 as f32,
+                max: b.2 as f32,
+                step: b.3 as f32,
+                ..Default::default()
+            });
+        }
         play.extend(self.ptt_rows());
 
         // on Linux it needs the keys Echo reads itself (echo-core keytrail.rs)

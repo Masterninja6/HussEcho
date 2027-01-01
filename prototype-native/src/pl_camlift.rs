@@ -1,0 +1,358 @@
+//! Your camera while the mouse moves or sizes it in the player (31 Dec 2026: Huss: "laggy and not moving with my mouse").
+//!
+//! Until then every step gave mpv a new filter (pl_cam.rs `laid`), and a paused mpv answers that with a seek: on a clip of two 1440p
+//! monitors a few pictures a second, while the line around it kept up with the mouse. Now mpv's own picture stays as it is during the
+//! drag: what the camera shows is taken out of it once and laid over the video as a picture of its own (`overlay-add`), which mpv moves as
+//! fast as the mouse goes. Where the camera stood the game is put back the same way (ffmpeg gets that picture, already while the mouse
+//! rests on the camera; a shadow of it until then). The filter is set once, when the mouse lets go, and both pictures go away when mpv
+//! shows the camera in its new place.
+use crate::edui::ov_soon;
+use crate::pl_cam::{Here, View};
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+type Spot = (f64, f64, f64, f64);
+
+/// BGRA as mpv's overlays want it: the colours already times the alpha
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pic { w: usize, h: usize, px: Vec<u8> }
+impl Pic {
+    /// the part of it at `b`, in parts of its size; always at least a pixel of it
+    fn part(&self, b: Spot) -> Pic {
+        let at = |v: f64, n: usize| (v.clamp(0.0, 1.0) * n as f64).round() as usize;
+        let (x, y) = (at(b.0, self.w).min(self.w - 1), at(b.1, self.h).min(self.h - 1));
+        let (w, h) = (at(b.0 + b.2, self.w).max(x + 1) - x, at(b.1 + b.3, self.h).max(y + 1) - y);
+        let px = (y..y + h).flat_map(|r| self.px[(r * self.w + x) * 4..(r * self.w + x + w) * 4].iter().copied()).collect();
+        Pic { w, h, px }
+    }
+    /// only what is inside a box with corners of this radius (see `edge` in pl_cam.rs, the same sum)
+    fn rounded(mut self, r: f64) -> Pic {
+        if r > 0.0 {
+            let (hw, hh) = (self.w as f64 / 2.0, self.h as f64 / 2.0);
+            for (i, p) in self.px.chunks_exact_mut(4).enumerate() {
+                let q = |v: usize, half: f64| (v as f64 - half + 0.5).abs() - half + r;
+                let (x, y) = (q(i % self.w, hw), q(i / self.w, hh));
+                let a = (0.5 - (x.max(0.0).hypot(y.max(0.0)) + x.max(y).min(0.0) - r)).clamp(0.0, 1.0);
+                if a < 1.0 { p.iter_mut().for_each(|c| *c = (*c as f64 * a) as u8); }
+            }
+        }
+        self
+    }
+    fn shadow(&self) -> Pic {
+        Pic { px: self.px.chunks_exact(4).flat_map(|p| [0, 0, 0, (p[3] as u32 * 3 / 5) as u8]).collect(), ..*self }
+    }
+}
+
+/// what ffmpeg gets in the background for one place of the clip
+#[derive(Default)]
+struct Got { game: Option<Pic>, cam: Option<Pic> }
+struct Fetch { of: (PathBuf, i64, String), got: Arc<Mutex<Got>> }
+
+/// a place the camera left, with what is shown there. `done`: it is the game
+struct Hole { b: Spot, pic: Pic, done: bool }
+struct Lift {
+    clip: PathBuf,
+    /// which pictures of ffmpeg's are its own (`Fetch.of`)
+    of: Option<(PathBuf, i64, String)>,
+    size: (u32, u32),
+    cam: Pic,
+    /// it still is a piece of the whole picture, the person alone is to come
+    rough: bool,
+    at: Spot,
+    holes: Vec<Hole>,
+    plays: bool,
+    /// the mouse let go, and how many pictures mpv had started anew by then
+    dropped: Option<(Instant, u32)>,
+    seen: [f64; 4],
+}
+thread_local! {
+    static LIFT: RefCell<Option<Lift>> = const { RefCell::new(None) };
+    static FETCH: RefCell<Option<Fetch>> = const { RefCell::new(None) };
+    static TICK: slint::Timer = slint::Timer::default();
+}
+/// mpv's numbers for the pictures: the places it left (up to HOLES of them), then the camera over them
+const FIRST: usize = 20;
+const HOLES: usize = 20;
+const CAM: usize = FIRST + HOLES;
+
+/// mpv's word for how a clip's colours are written, as ffmpeg's
+fn matrix(mpv: &str) -> &'static str {
+    match mpv { "bt.601" => "bt601", "smpte-240m" => "smpte240m", "bt.2020-ncl" | "bt.2020-cl" => "bt2020", _ => "bt709" }
+}
+
+/// one picture of the clip at `t` as BGRA
+fn picture(clip: &std::path::Path, t: f64, graph: &str, (w, h): (u32, u32)) -> Option<Pic> {
+    let ff = crate::sheets::ffmpeg()?;
+    let run = |at: f64, all: bool| {
+        let mut c = crate::edrender::hidden_cmd(&ff);
+        c.args(["-hide_banner", "-loglevel", "error", "-ss", &format!("{:.4}", at.max(0.0)), "-i"]).arg(clip)
+            .args(["-an", "-sn", "-dn", "-filter_complex", graph, "-map", "[vo]"]);
+        if !all { c.args(["-frames:v", "1"]); }
+        let o = c.args(["-f", "rawvideo", "-pix_fmt", "bgra", "-"]).stdin(std::process::Stdio::null()).output().ok()?.stdout;
+        let one = w as usize * h as usize * 4;
+        (one > 0 && o.len() >= one).then(|| o[(o.len() / one - 1) * one..][..one].to_vec())
+    };
+    // (a hair early, so the picture at `t` is the first one; at the clip's very end there may be none any more)
+    let mut px = run(t - 0.004, false).or_else(|| run(t - 0.15, true))?;
+    for p in px.chunks_exact_mut(4) {
+        let a = p[3] as u32;
+        if a < 255 { for c in &mut p[..3] { *c = (*c as u32 * a / 255) as u8; } }
+    }
+    Some(Pic { w: w as usize, h: h as usize, px })
+}
+
+/// The mouse is on the camera: when it gets moved from here, the game behind it is wanted. Not while the clip plays.
+pub fn ready(m: &crate::mpv::Mpv, h: &Here) {
+    if m.val("pause").as_deref() != Some("yes") { return }
+    if let Some(t) = m.val_f64("time-pos") { fetch(m, h, t); }
+}
+/// what ffmpeg gets for `t`, if it isn't on that already
+fn fetch(m: &crate::mpv::Mpv, h: &Here, t: f64) -> Option<(PathBuf, i64, String)> {
+    let (clip, cuts) = (crate::pl_mons::open_clip(), h.cuts());
+    let (base, size) = crate::pl_mons::cam_ground(t)?;
+    let of = (clip.clone(), (t * 1000.0).round() as i64, format!("{base}{cuts}"));
+    let now = of.clone();
+    FETCH.with(|f| {
+        let mut f = f.borrow_mut();
+        if f.as_ref().is_some_and(|f| f.of == of) { return }
+        let got: Arc<Mutex<Got>> = Default::default();
+        *f = Some(Fetch { of, got: got.clone() });
+        // HDR: mpv shows it in other colours than ffmpeg gives, the shadow stays then
+        let hdr = m.get("video-params/gamma").is_some_and(|g| g == "pq" || g == "hlg");
+        // the colours as mpv reads them: a clip that doesn't say counts as HD there, as an old TV's in ffmpeg
+        let read = m.get("video-params/colormatrix").map_or("bt709", |c| matrix(&c));
+        let person = cuts.then(|| h.alone(read));
+        std::thread::spawn(move || {
+            if let Some((graph, s)) = person {
+                let p = picture(&clip, t, &graph, s);
+                got.lock().unwrap().cam = p;
+            }
+            if hdr { return }
+            let k = (2560.0 / size.0 as f64).min(1.0);
+            let s = (((size.0 as f64 * k) as u32).max(2), ((size.1 as f64 * k) as u32).max(2));
+            let p = picture(&clip, t, &format!("{base};[vo]scale={}:{}:flags=bilinear:in_color_matrix={read},format=bgra[vo2]", s.0, s.1).replace("[vo]", "[vg]").replace("[vo2]", "[vo]"), s);
+            got.lock().unwrap().game = p;
+        });
+    });
+    Some(now)
+}
+
+/// a picture over the video, where `b` of the clip's picture is on the screen
+fn put(m: &crate::mpv::Mpv, id: usize, p: &Pic, b: Spot, v: &View) {
+    ov_soon(m, &placed(id, p, b, v).iter().map(String::as_str).collect::<Vec<_>>());
+}
+fn placed(id: usize, p: &Pic, b: Spot, v: &View) -> Vec<String> {
+    let (x0, y0) = ((v.x + b.0 * v.k).round(), (v.y + b.1 * v.k).round());
+    let (x1, y1) = ((v.x + (b.0 + b.2) * v.k).round(), (v.y + (b.1 + b.3) * v.k).round());
+    let n = |v: f64| format!("{v:.0}");
+    vec!["overlay-add".into(), id.to_string(), n(x0), n(y0), format!("&{}", p.px.as_ptr() as usize), "0".into(), "bgra".into(), p.w.to_string(), p.h.to_string(),
+        (p.w * 4).to_string(), n((x1 - x0).max(1.0)), n((y1 - y0).max(1.0))]
+}
+/// mpv reads a picture when it gets to the command, which may be a little later
+fn done_with(p: Pic) {
+    slint::Timer::single_shot(Duration::from_secs(20), move || drop(p));
+}
+
+/// the camera now stands at `at`. The first time, it is taken out of mpv's picture.
+pub fn to(m: &crate::mpv::Mpv, h: &Here, size: (u32, u32), was: Spot, at: Spot, v: &View) {
+    LIFT.with(|l| {
+        let mut l = l.borrow_mut();
+        if l.as_ref().is_none_or(|l| l.clip != crate::pl_mons::open_clip()) {
+            if let Some(l) = l.take() { away(m, l); }
+            let mut n = lift(m, h, size, was, v.k);
+            for (i, o) in n.holes.iter().enumerate() { put(m, FIRST + i, &o.pic, o.b, v); }
+            n.seen = [v.k, v.x, v.y, v.w];
+            *l = Some(n);
+            TICK.with(|t| t.start(slint::TimerMode::Repeated, Duration::from_millis(16), tick));
+        }
+        let Some(l) = l.as_mut() else { return };
+        // taken again before mpv had it in its last place: it shows up there too
+        if l.dropped.take().is_some() && l.holes.len() < HOLES {
+            l.holes.push(Hole { b: was, pic: l.cam.shadow(), done: false });
+            fill(l);
+            let i = l.holes.len() - 1;
+            put(m, FIRST + i, &l.holes[i].pic, l.holes[i].b, v);
+        }
+        l.at = at;
+        put(m, CAM, &l.cam, at, v);
+    });
+}
+
+fn lift(m: &crate::mpv::Mpv, h: &Here, size: (u32, u32), was: Spot, k: f64) -> Lift {
+    let mut plays = m.get("pause").as_deref() != Some("yes");
+    if plays {
+        m.set("pause", "yes");
+        // (asked now: when the filter was set at the very end, mpv doesn't say any more where it is)
+        plays = goes_on(m.get_f64("time-pos"), m.get_f64("duration"), matches!(m.loop_ab(), (Some(_), Some(_))));
+    }
+    // (asked anew: what `val` knows may be from before the pause, and the picture of another moment would stand in the camera's old place)
+    let of = m.get_f64("time-pos").and_then(|t| fetch(m, h, t));
+    let (pw, ph) = (size.0 as f64, size.1 as f64);
+    let part = (was.0 / pw, was.1 / ph, was.2 / pw, was.3 / ph);
+    let cam = m.screenshot("video", |w, h, stride, px| {
+        let (x, y) = ((part.0 * w as f64) as usize, (part.1 * h as f64) as usize);
+        let (cw, ch) = (((part.2 * w as f64) as usize).clamp(1, w - x.min(w - 1)), ((part.3 * h as f64) as usize).clamp(1, h - y.min(h - 1)));
+        let mut out = Vec::with_capacity(cw * ch * 4);
+        for r in y.min(h - 1)..y.min(h - 1) + ch {
+            for p in px[r * stride + x.min(w - 1) * 4..][..cw * 4].chunks_exact(4) { out.extend_from_slice(&[p[0], p[1], p[2], 255]); }
+        }
+        Pic { w: cw, h: ch, px: out }
+    });
+    // (without that picture a grey box goes along)
+    let cam = cam.unwrap_or_else(|| Pic { w: 16, h: 9, px: [90, 90, 90, 200].repeat(16 * 9) });
+    let r = h.radius(cam.w.min(cam.h) as f64);
+    let cam = cam.rounded(r);
+    let mut l = Lift { clip: crate::pl_mons::open_clip(), of, size, rough: h.cuts(), at: was, holes: vec![Hole { b: was, pic: cam.shadow(), done: false }], cam, plays, dropped: None, seen: [k, 0.0, 0.0, 0.0] };
+    fill(&mut l);
+    l
+}
+
+/// the pictures ffmpeg had ready. True: something else is to be shown
+fn fill(l: &mut Lift) -> bool {
+    FETCH.with(|f| {
+        let f = f.borrow();
+        let Some(f) = f.as_ref().filter(|f| l.of.as_ref() == Some(&f.of)) else { return false };
+        let Ok(mut got) = f.got.try_lock() else { return false };
+        let mut new = false;
+        if let Some(p) = got.cam.take().filter(|_| l.rough) {
+            done_with(std::mem::replace(&mut l.cam, p));
+            (l.rough, new) = (false, true);
+        }
+        if let Some(g) = &got.game {
+            let (pw, ph) = (l.size.0 as f64, l.size.1 as f64);
+            for o in l.holes.iter_mut().filter(|o| !o.done) {
+                // two pixels of the screen more on every side, so nothing of the camera's edge looks out
+                let e = 2.0 / l.seen[0].clamp(0.05, 1.0);
+                let (x, y) = ((o.b.0 - e).max(0.0), (o.b.1 - e).max(0.0));
+                o.b = (x, y, (o.b.0 + o.b.2 + e).min(pw) - x, (o.b.1 + o.b.3 + e).min(ph) - y);
+                done_with(std::mem::replace(&mut o.pic, g.part((o.b.0 / pw, o.b.1 / ph, o.b.2 / pw, o.b.3 / ph))));
+                (o.done, new) = (true, true);
+            }
+        }
+        new
+    })
+}
+
+/// The mouse let go. `waits`: mpv got a new place for it, the pictures stay until it shows that.
+pub fn drop_it(m: &crate::mpv::Mpv, n: u32, waits: bool) {
+    LIFT.with(|l| {
+        let mut l = l.borrow_mut();
+        if waits {
+            if let Some(l) = l.as_mut() { l.dropped = Some((Instant::now(), n)); }
+        } else if let Some(l) = l.take() {
+            away(m, l);
+        }
+    });
+}
+/// something else changes the camera: nothing of it stays over the video
+pub fn stop() {
+    if LIFT.with(|l| l.borrow().is_some()) { crate::pl_mons::with_mpv(|m| drop_it(m, 0, false)); }
+}
+
+fn away(m: &crate::mpv::Mpv, l: Lift) {
+    for id in (FIRST..FIRST + l.holes.len()).chain([CAM]) { ov_soon(m, &["overlay-remove", &id.to_string()]); }
+    if l.plays && l.clip == crate::pl_mons::open_clip() { m.set("pause", "no"); }
+    l.holes.into_iter().map(|o| o.pic).chain([l.cam]).for_each(done_with);
+}
+
+/// It played when the mouse took the camera: it plays again after, unless only its last moment is left. With nothing more to show mpv's
+/// window went black for half a second then, at every drop (31 Dec 2026).
+fn goes_on(at: Option<f64>, of: Option<f64>, loops: bool) -> bool {
+    loops || matches!((at, of), (Some(at), Some(of)) if of - at >= 0.3)
+}
+
+/// a picture of the whole video over it, and when mpv will have started anew
+struct Cover { at: Instant, n: u32, pic: Pic }
+thread_local! {
+    static COVER: RefCell<Option<Cover>> = const { RefCell::new(None) };
+    static COVERS: slint::Timer = slint::Timer::default();
+}
+/// mpv gets another graph as it plays (your camera starts or ends there): its window is black until the next picture comes, a quarter of a
+/// second. What it shows now stays over it until then.
+pub fn cover(m: &crate::mpv::Mpv, size: (u32, u32)) {
+    if COVER.with(|c| c.borrow().is_some()) || LIFT.with(|l| l.try_borrow().map_or(true, |l| l.is_some())) { return }
+    let Some(v) = crate::pl_cam::view(m, size) else { return };
+    let pic = m.screenshot("video", |w, h, stride, px| Pic { w, h, px: (0..h).flat_map(|r| px[r * stride..][..w * 4].chunks_exact(4).flat_map(|p| [p[0], p[1], p[2], 255])).collect() });
+    let Some(pic) = pic.filter(|p| p.w > 1 && p.h > 1) else { return };
+    // (not `ov_soon`: it has to be there before the graph)
+    crate::edui::ov(m, &placed(CAM + 1, &pic, (0.0, 0.0, size.0 as f64, size.1 as f64), &v).iter().map(String::as_str).collect::<Vec<_>>());
+    COVER.with(|c| *c.borrow_mut() = Some(Cover { at: Instant::now(), n: m.restarts(), pic }));
+    COVERS.with(|t| t.start(slint::TimerMode::Repeated, Duration::from_millis(16), || {
+        let over = COVER.with(|c| c.borrow().as_ref().is_none_or(|c| {
+            let mut shown = true;
+            crate::pl_mons::with_mpv(|m| shown = m.restarts() != c.n && m.get("seeking").as_deref() != Some("yes") && c.at.elapsed() > Duration::from_millis(60));
+            shown || c.at.elapsed() > Duration::from_secs(2)
+        }));
+        if !over { return }
+        COVERS.with(|t| t.stop());
+        let Some(c) = COVER.with(|c| c.borrow_mut().take()) else { return };
+        crate::pl_mons::with_mpv(|m| ov_soon(m, &["overlay-remove", &(CAM + 1).to_string()]));
+        done_with(c.pic);
+    }));
+}
+
+/// how long mpv gets to show the camera in its new place
+const MOST: Duration = Duration::from_secs(4);
+
+fn tick() {
+    let more = LIFT.with(|s| {
+        let Ok(mut s) = s.try_borrow_mut() else { return true };
+        let Some(l) = s.as_mut() else { return false };
+        let mut over = false;
+        crate::pl_mons::with_mpv(|m| {
+            over = l.clip != crate::pl_mons::open_clip();
+            if let Some((t, n)) = l.dropped.filter(|_| !over) {
+                // it starts anew for the filter, and plays again or shows one picture then
+                let shown = m.restarts() != n && m.val("seeking").as_deref() != Some("yes") && t.elapsed() > Duration::from_millis(120);
+                over = shown || t.elapsed() > MOST;
+            }
+            if over { return }
+            let Some(v) = crate::pl_cam::view(m, l.size) else { return };
+            let now = [v.k, v.x, v.y, v.w];
+            if fill(l) || l.seen != now {
+                l.seen = now;
+                for (i, o) in l.holes.iter().enumerate() { put(m, FIRST + i, &o.pic, o.b, &v); }
+                put(m, CAM, &l.cam, l.at, &v);
+            }
+        });
+        if over {
+            if let Some(l) = s.take() { crate::pl_mons::with_mpv(|m| away(m, l)); }
+        }
+        !over
+    });
+    if !more { TICK.with(|t| t.stop()); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn grid(w: usize, h: usize) -> Pic { Pic { w, h, px: (0..w * h).flat_map(|i| [(i % w) as u8, (i / w) as u8, 9, 255]).collect() } }
+
+    #[test]
+    fn a_part_is_cut_out_where_it_says() {
+        let p = grid(20, 10).part((0.5, 0.2, 0.25, 0.5));
+        assert_eq!((p.w, p.h, &p.px[..4], &p.px[p.px.len() - 4..]), (5, 5, &[10, 2, 9, 255][..], &[14, 6, 9, 255][..]));
+        let p = grid(20, 10).part((1.0, 1.0, 0.5, 0.5));
+        assert_eq!((p.w, p.h), (1, 1), "never outside of it");
+    }
+
+    #[test]
+    fn it_stays_at_the_end() {
+        assert!(goes_on(Some(3.0), Some(20.0), false) && !goes_on(None, Some(20.0), false));
+        assert!(!goes_on(Some(19.9), Some(20.0), false) && !goes_on(Some(20.0), Some(20.0), false));
+        assert!(goes_on(Some(19.9), Some(20.0), true), "the trimmed part goes round");
+    }
+
+    #[test]
+    fn a_circle_has_clear_corners() {
+        let p = grid(40, 40).rounded(20.0);
+        let a = |x: usize, y: usize| p.px[(y * 40 + x) * 4 + 3];
+        assert_eq!((a(0, 0), a(39, 39), a(20, 20), a(20, 1), a(1, 20)), (0, 0, 255, 255, 255));
+        assert_eq!(&p.px[..4], &[0; 4], "the colours go with it");
+        assert_eq!(grid(4, 4).rounded(0.0), grid(4, 4));
+        assert_eq!(&p.shadow().px[(20 * 40 + 20) * 4..][..4], &[0, 0, 0, 153]);
+    }
+}

@@ -2,6 +2,8 @@
 ; touches an installed original Echo. Build: packaging/windows/build.sh. Silent: /S, without shortcuts: /NOSHORTCUTS, folder: /D=
 ; An update that the app starts itself (setup.rs run_update): /UPDATE waits for the app to end and leaves shortcuts alone, /P shows only
 ; the progress, /R starts the app again, also when it didn't work
+; 31 Dec 2026: "/S /UPDATE /SWAP=update-<number> /D=<its folder>" closes and touches nothing: the new files go into that folder below
+; the app's, and the app that asked for it exchanges them itself (prototype-native/src/updrun.rs, updswap.rs). ready.txt is the last step
 Unicode true
 ManifestDPIAware true
 RequestExecutionLevel user
@@ -35,10 +37,13 @@ VIAddVersionKey "CompanyName" "Huss"
 VIAddVersionKey "LegalCopyright" "GPL-3.0-or-later"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
+; tells the app that this setup knows /SWAP (updswap.rs `knows`)
+VIAddVersionKey "Comments" "EchoSwap1"
 
 Var Quick
 Var Update
 Var Restart
+Var Swap
 
 !define MUI_ICON "${ROOT}\prototype-native\echo.ico"
 !define MUI_UNICON "${ROOT}\prototype-native\echo.ico"
@@ -145,7 +150,20 @@ Function .onInit
 FunctionEnd
 
 Section "Install"
-  Call WaitClosed
+  ${GetParameters} $0
+  StrCpy $Swap ""
+  ${GetOptions} $0 "/SWAP=" $Swap
+  ClearErrors
+  ${If} $Swap == ""
+    Call WaitClosed
+  ${Else}
+    StrCpy $INSTDIR "$INSTDIR\$Swap"
+    ; one that is still there is held by something, and could be a mix
+    ${If} ${FileExists} "$INSTDIR\*.*"
+      SetErrorLevel 2
+      Abort
+    ${EndIf}
+  ${EndIf}
   SetOutPath "$INSTDIR"
   AllowSkipFiles off
   File "${STAGE}\EchoClip.exe"
@@ -157,6 +175,19 @@ Section "Install"
   File "${STAGE}\vulkan\*.*"
   SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\uninstall.exe"
+
+  ${If} $Swap != ""
+    ; the version and the number of files: the app counts them again
+    ${GetSize} "$INSTDIR" "/S=0B /G=1" $2 $3 $4
+    ClearErrors
+    FileOpen $1 "$INSTDIR\ready.txt" w
+    ${IfNot} ${Errors}
+      FileWrite $1 "${VERSION}$\r$\n$3"
+      FileClose $1
+    ${EndIf}
+    SetOutPath "$TEMP"
+    Return
+  ${EndIf}
 
   ${GetParameters} $0
   ClearErrors

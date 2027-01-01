@@ -232,6 +232,10 @@ fn close(s: &mut Store) {
     s.chunks.push_back(c);
 }
 
+/// The camera's place among the monitors: no monitor's id, and after all of them (camera.rs)
+const CAMERA: &str = "camera";
+fn camera_mon(device: String) -> Mon { Mon { id: CAMERA.into(), gdi: device, model: "Camera".into(), number: u32::MAX, ..Default::default() } }
+
 /// what a running monitor was started with: anything else means a new start
 type Key = (u32, u32, u32, u32, String, bool, u32, bool);
 fn key_of(o: &crate::gpucap::Opts) -> Key {
@@ -352,7 +356,7 @@ fn a_silent_encoder_times_out() {
 
 /// how many extra monitors are being filmed right now
 pub fn filming() -> usize {
-    lock(&RINGS).iter().filter(|r| !r.done.load(Ordering::Relaxed) && lock(&r.size).0 > 0).count()
+    lock(&RINGS).iter().filter(|r| r.mon.id != CAMERA && !r.done.load(Ordering::Relaxed) && lock(&r.size).0 > 0).count()
 }
 
 /// `|` parts the name from the rest in the clip
@@ -425,7 +429,7 @@ fn watch() {
             if o.target_h > 0 && m.h > m.w { o.target_h = (o.target_h as u64 * m.h as u64 / m.w.max(1) as u64) as u32 & !1; }
             (m, o)
         }).collect();
-        for r in rings.iter().filter(|r| !r.done.load(Ordering::Relaxed)) {
+        for r in rings.iter().filter(|r| r.mon.id != CAMERA && !r.done.load(Ordering::Relaxed)) {
             // numbers and names can change on the way, the picture can't
             let same = targets.iter().any(|(m, o)| m.id == r.mon.id && m.gdi == r.mon.gdi && (m.x, m.y, m.w, m.h) == (r.mon.x, r.mon.y, r.mon.w, r.mon.h) && key_of(o) == r.opts);
             if !same && !r.stop.swap(true, Ordering::Relaxed) { log_line(&format!("monitors: {} stops", r.mon.title())); }
@@ -445,6 +449,24 @@ fn watch() {
                     rings.push(r);
                 }
                 Err(e) => log_line(&format!("monitors: no thread: {e}")),
+            }
+        }
+        // the camera, while it's switched on
+        let cam = camera_mon(crate::camera::device());
+        for r in rings.iter().filter(|r| r.mon.id == CAMERA && (!crate::camera::is_on() || r.mon.gdi != cam.gdi)) { r.stop.store(true, Ordering::Release); }
+        let waits = fails.get(CAMERA).is_some_and(|(n, t)| t.elapsed() < Duration::from_secs((5 * *n as u64).min(60)));
+        if !crate::camera::is_on() {
+            fails.remove(CAMERA);
+        } else if !waits && !rings.iter().any(|r| r.mon.id == CAMERA && !r.done.load(Ordering::Relaxed)) {
+            let r = Arc::new(Ring::new(cam, "h264", key_of(&crate::gpucap::Opts::default())));
+            let mut active = lock(&RINGS);
+            if private() { continue; }
+            let worker = r.clone();
+            let n = fails.get(CAMERA).map_or(0, |f| f.0);
+            fails.insert(CAMERA.into(), (n + 1, Instant::now()));
+            match std::thread::Builder::new().name("camera".into()).spawn(move || film_camera(worker)) {
+                Ok(_) => { active.push(r.clone()); rings.push(r); }
+                Err(e) => log_line(&format!("camera: no thread: {e}")),
             }
         }
         // one that has run for a minute counts as fine again
@@ -469,6 +491,21 @@ fn film(r: Arc<Ring>, o: crate::gpucap::Opts) {
         Ok(Ok(n)) => log_line(&format!("monitors: {} ended after {} s, {n} frames", r.mon.title(), t0.elapsed().as_secs())),
         Ok(Err(e)) => log_line(&format!("monitors: {} can't be recorded now, trying again: {e}", r.mon.title())),
         Err(_) => log_line(&format!("monitors: {} broke off, trying again", r.mon.title())),
+    }
+}
+
+fn film_camera(r: Arc<Ring>) {
+    let t0 = Instant::now();
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::camera::film(&r.stop, |w, h| *lock(&r.size) = (w, h), |pts, data| r.push(pts, data))));
+    close(&mut lock(&r.store));
+    r.done.store(true, Ordering::Release);
+    match res {
+        Ok(Ok(n)) => log_line(&format!("camera: ended after {} s, {n} frames", t0.elapsed().as_secs())),
+        Ok(Err(e)) => {
+            log_line(&format!("camera: can't be recorded now, trying again: {e}"));
+            crate::camera::news(Err(e));
+        }
+        Err(_) => log_line("camera: broke off, trying again"),
     }
 }
 
@@ -545,7 +582,8 @@ fn wanted() -> Vec<(String, String)> {
 /// Ok(how many went in); the clip is untouched when that's 0 or it didn't work.
 pub fn add_to(clip: &Path, end: f64, run_ends: &[std::time::SystemTime], ffmpeg: impl Fn() -> std::process::Command) -> Result<usize, String> {
     let r = add_in(clip, end, run_ends, ffmpeg);
-    let gone = missed(&wanted(), r.as_deref().unwrap_or(&[]));
+    let mut gone = missed(&wanted(), r.as_deref().unwrap_or(&[]));
+    if crate::camera::is_live() && !r.as_ref().is_ok_and(|v| v.iter().any(|i| i == CAMERA)) { gone.push("Your camera".into()); }
     if !gone.is_empty() { log_line(&format!("monitors: not in this clip: {}", gone.join(", "))); }
     *lock(&MISSED) = gone;
     r.map(|v| v.len())
@@ -600,11 +638,19 @@ fn add_in(clip: &Path, end: f64, run_ends: &[std::time::SystemTime], ffmpeg: imp
     c.args(["-map", "0"]);
     for i in 0..best.len() { c.args(["-map", &format!("{}:v", i + 1)]); }
     c.args(["-c", "copy", "-map_metadata", "0"]);
-    if best[0].0.codec == "hevc" { c.args(["-tag:v", "hvc1"]); }
+    // (by track: the camera is H.264 beside whatever the monitors are)
+    for (i, b) in best.iter().enumerate().filter(|b| b.1.0.codec == "hevc") {
+        if i == 0 { c.args(["-tag:v:0", "hvc1"]); }
+        c.args([&format!("-tag:v:{}", i + 1), "hvc1"]);
+    }
     // what the player's monitor map is made from
     let named = |i: usize, n: &str| [format!("-metadata:s:v:{i}"), format!("handler_name={n}")];
     c.args(named(0, &lock(&MAIN_NAME))).args(["-disposition:v:0", "default"]);
     for (i, b) in best.iter().enumerate() {
+        if b.0.mon.id == CAMERA {
+            c.args(named(i + 1, &crate::camera::track_name())).args([format!("-disposition:v:{}", i + 1), "0".into()]);
+            continue;
+        }
         // the number it has now: it may have been changed since the monitor was started
         let m = monmap::now().into_iter().find(|m| m.id == b.0.mon.id).unwrap_or_else(|| b.0.mon.clone());
         c.args(named(i + 1, &track_name(&m, &m.title()))).args([format!("-disposition:v:{}", i + 1), "0".into()]);
@@ -619,7 +665,7 @@ fn add_in(clip: &Path, end: f64, run_ends: &[std::time::SystemTime], ffmpeg: imp
     crate::recorder::rename_patient(&whole, clip).map_err(|e| e.to_string())?;
     drop(gone);
     log_line(&format!("monitors: {} more in the clip in {:.1} s ({})", best.len(), t0.elapsed().as_secs_f32(),
-        best.iter().map(|b| format!("{} from {:.2} s, {} frames", b.0.mon.title(), b.2[0].0 as f64 / 1e6, b.2.len())).collect::<Vec<_>>().join(", ")));
+        best.iter().map(|b| format!("{} from {:.2} s, {} frames", if b.0.mon.id == CAMERA { "Camera".into() } else { b.0.mon.title() }, b.2[0].0 as f64 / 1e6, b.2.len())).collect::<Vec<_>>().join(", ")));
     Ok(best.iter().map(|b| b.0.mon.id.clone()).collect())
 }
 

@@ -24,6 +24,9 @@ Tick the monitors you want and each one is saved as its own picture inside the c
 ### Turn sounds up or down after the fact
 Game, voice chat, browser, music and your mic are recorded separately, so you can change the volume of each while you watch and when you copy the clip.
 
+### Your camera on your clips
+Switch it on with **Shift + F8** or in the recording menu, and your camera is saved with each clip as its own picture. Drag it where you want afterwards, make it bigger or smaller, pick a shape and a border, remove your background, or take it off again. It is off every time HussEcho starts, until you switch it on.
+
 ### Home shows what's new
 Your new clips, edits you left half done, clips from this day in earlier years, and your games. Don't want it? Switch it off and HussEcho opens with your library.
 
@@ -49,7 +52,7 @@ Trim, cut out parts, add text and captions, join clips into one video, or make a
 
 ## Good to know
 
-- When there is a new version, HussEcho shows a pop-up. Open it and click **Restart HussEcho**: it updates itself. It can also do that alone while you are away: **Settings > App Settings > Update by itself**. Version 1.0.0 can't do this yet, so download the new installer once.
+- When there is a new version, HussEcho shows a pop-up. Click **Install**, then **Restart**, or **Done** to get it at the next start (up to version 1.1.1: click **Restart HussEcho**). It can also do that alone while you are away: **Settings > App Settings > Update by itself**. Version 1.0.0 can't do this yet, so download the new installer once.
 - Only one can record at a time, so close the original Echo first if you have it. They share the same settings and clip library.
 - The games in the pictures are made up for this page.
 

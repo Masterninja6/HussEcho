@@ -15,6 +15,8 @@ fn apply(m: &crate::mpv::Mpv, z: f64, px: f64, py: f64) {
         m.command_async(&["set", k, &format!("{v:.4}")]);
     }
 }
+/// how far it is zoomed in, and where to (pl_cam.rs: the mouse on the video to a place in the picture)
+pub fn now() -> (f64, f64, f64) { Z.with(|c| c.get()) }
 /// keeps the picture covering the view: pan at most (1 - 1/z) / 2 either way
 fn clamp_pan(z: f64, p: f64) -> f64 {
     let lim = (1.0 - 1.0 / z) / 2.0;

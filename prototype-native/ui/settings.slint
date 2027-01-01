@@ -11,7 +11,7 @@ import { FxLayer } from "lib_fx.slint"; // 11 Nov 2026: the background effect be
 import { Tr } from "i18n.slint"; // app languages (src/i18n.rs)
 import { EdgeLight } from "edgelight.slint"; // the soft light on a menu's top edge
 import { CardBox } from "cardlook.slint"; import { Inv, InviteBadges, InviteHide, InviteLink } from "invite.slint"; // the share link's card, the invite badges and link
-import { SegBox, SegPart } from "segs.slint"; // choice rows as one box cut into flat parts
+import { MyCam, CamSpot } from "cam.slint"; import { SegBox, SegPart } from "segs.slint"; // choice rows as one box cut into flat parts
 
 export struct SOpt {
     value: string,
@@ -783,8 +783,17 @@ export component RowView inherits TouchArea {
             }
             if root.r.kind == "hotkey" && root.r.col: SSwitch {
                 y: (parent.height - self.height) / 2;
-                on: root.r.on2;
+                on: root.r.key2 == "camera_on" ? MyCam.recording : root.r.on2;
                 toggled(v) => { S.set(root.r.key2, v ? "true" : "false"); }
+            }
+            if root.r.kind == "campos": CamSpot {
+                y: (parent.height - self.height) / 2;
+                at: root.r.value;
+                own-x: root.r.num;
+                own-y: root.r.min;
+                own-w: root.r.max;
+                own-h: root.r.step;
+                picked(c) => { S.set(root.r.key, c); }
             }
             // a sound: which one, hear it, on or off
             if root.r.kind == "sound": SSelect {

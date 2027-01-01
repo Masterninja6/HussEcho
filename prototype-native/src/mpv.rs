@@ -112,13 +112,9 @@ struct ByteArray {
     data: *mut c_void,
     size: usize,
 }
-#[cfg(windows)]
 const FMT_STRING: c_int = 1;
-#[cfg(windows)]
 const FMT_INT64: c_int = 4;
-#[cfg(windows)]
 const FMT_NODE_MAP: c_int = 8;
-#[cfg(windows)]
 const FMT_BYTE_ARRAY: c_int = 9;
 
 /// The loaded libmpv, kept between players while Echo's window is in use (7 Dec 2026). Loading it (with ffmpeg's
@@ -381,6 +377,8 @@ pub struct Mpv {
     /// (PLAYBACK_RESTART after START_FILE). Set while reading events - any drain_events() call updates them.
     started: Cell<bool>,
     restarted: Cell<bool>,
+    /// how often that came (a new filter while paused does it too)
+    restarts: Cell<u32>,
     /// mpv showed a picture after the last seek_sent() (PLAYBACK_RESTART); true while nothing is in flight
     seek_shown: Cell<bool>,
     seek_at: Cell<Option<std::time::Instant>>,
@@ -567,7 +565,7 @@ impl Mpv {
         if h.is_null() {
             return Err("mpv_create failed".into());
         }
-        let m = Mpv { api, h, rc: ptr::null_mut(), started: Cell::new(false), restarted: Cell::new(false), seek_shown: Cell::new(true), seek_at: Cell::new(None), exact_pending: Cell::new(false), exact_ms: Cell::new((0, 0, false)), drawn: Cell::new(None), watch: Default::default(), reads: Cell::new(0), armed_at: Cell::new(None), load_error: Default::default(), failed: Cell::new(false), last_err: Default::default(), af: Default::default(), looped: Cell::new(false), ab: Cell::new((None, None)), held: Cell::new(false), windowed: wid.is_some() };
+        let m = Mpv { api, h, rc: ptr::null_mut(), started: Cell::new(false), restarted: Cell::new(false), restarts: Cell::new(0), seek_shown: Cell::new(true), seek_at: Cell::new(None), exact_pending: Cell::new(false), exact_ms: Cell::new((0, 0, false)), drawn: Cell::new(None), watch: Default::default(), reads: Cell::new(0), armed_at: Cell::new(None), load_error: Default::default(), failed: Cell::new(false), last_err: Default::default(), af: Default::default(), looped: Cell::new(false), ab: Cell::new((None, None)), held: Cell::new(false), windowed: wid.is_some() };
         match wid {
             Some(w) => {
                 m.set_option("vo", "gpu-next");
@@ -785,6 +783,25 @@ impl Mpv {
     /// "video" (the frame itself, no OSD) or "window". None when libmpv can't (old version, nothing decoded yet).
     #[cfg(windows)]
     pub fn screenshot_raw(&self, mode: &str) -> Option<(u32, u32, Vec<u8>)> {
+        self.screenshot(mode, |w, h, stride, src| {
+            let mut rgb = Vec::with_capacity(w * h * 3);
+            for y in 0..h {
+                for px in src[y * stride..y * stride + w * 4].chunks_exact(4) {
+                    rgb.extend_from_slice(&[px[2], px[1], px[0]]);
+                }
+            }
+            (w as u32, h as u32, rgb)
+        })
+    }
+
+    /// how many times mpv started to show pictures anew: after a seek, and after a new filter while it's paused
+    pub fn restarts(&self) -> u32 {
+        self.drain_events();
+        self.restarts.get()
+    }
+
+    /// The same, but `f` takes what it needs out of it: (w, h, bytes a line, bgr0)
+    pub fn screenshot<T>(&self, mode: &str, f: impl FnOnce(usize, usize, usize, &[u8]) -> T) -> Option<T> {
         let (run, free) = (self.api.command_ret?, self.api.free_node?);
         let args = [cs("screenshot-raw"), cs(mode), cs("bgr0")];
         let mut p: Vec<*const c_char> = args.iter().map(|a| a.as_ptr()).collect();
@@ -819,13 +836,7 @@ impl Mpv {
                 }
                 let src = std::slice::from_raw_parts(ba.data as *const u8, ba.size);
                 let (w, h, stride) = (w as usize, h as usize, stride as usize);
-                let mut rgb = Vec::with_capacity(w * h * 3);
-                for y in 0..h {
-                    for px in src[y * stride..y * stride + w * 4].chunks_exact(4) {
-                        rgb.extend_from_slice(&[px[2], px[1], px[0]]);
-                    }
-                }
-                Some((w as u32, h as u32, rgb))
+                Some(f(w, h, stride, src))
             })();
             free(&mut node);
             out
@@ -890,6 +901,7 @@ impl Mpv {
                         self.failed.set(false);
                     }
                     EV_PLAYBACK_RESTART => {
+                        self.restarts.set(self.restarts.get().wrapping_add(1));
                         if self.exact_pending.replace(false) {
                             if let Some(t) = self.seek_at.get().filter(|_| !self.seek_shown.get()) {
                                 self.exact_sample(t.elapsed().as_millis().min(60_000) as u32, true);

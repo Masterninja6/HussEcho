@@ -68,6 +68,8 @@ fn nothing_got_lost_and_nothing_is_there_twice() {
     // push-to-talk is a key: with all other keys, and nowhere else
     assert_eq!(["hotkeys", "audio"].map(|p| does(&s, p).iter().any(|k| k == "push_to_talk")), [true, false]);
     #[cfg(windows)]
+    assert!(does(&s, "hotkeys").iter().any(|k| k == "camera") && does(&s, "hotkeys").iter().any(|k| k == "cam_corner") && does(&s, "quality").iter().any(|k| k == "camera_device"));
+    #[cfg(windows)]
     assert!(does(&s, "app").iter().any(|k| k == "admin_when") && does(&s, "help").iter().any(|k| k == "fpstest") && does(&s, "games").iter().any(|k| k == "capture"));
 }
 

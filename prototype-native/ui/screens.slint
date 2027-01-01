@@ -5,7 +5,7 @@ import { EdgeLight } from "edgelight.slint";
 import { Tr } from "i18n.slint";
 import { MonBox, MonMap, Mons } from "mons.slint";
 import { PageRow, MicIc } from "micmenu.slint";
-import { SSlider } from "settings.slint";
+import { SSlider } from "settings.slint"; import { MyCam } from "cam.slint";
 
 // one monitor's quality; own-* = picked for it alone, not the main one's
 export struct MonSet { at: int, num: string, model: string, main: bool, res: string, fps: string, mbps: string, own-res: bool, own-fps: bool, own-mbps: bool }
@@ -241,7 +241,7 @@ export component ScreensMenu inherits MenuIn {
     // rows at the bottom stay in the window
     in property <length> room: 2000px;
     property <length> map-full: Scr.used-h * 360px / Mons.map-w;
-    property <length> over: 577px + root.map-full + (Scr.sets.length - 3) * 34px - root.room;
+    property <length> over: 577px + (MyCam.can-record ? 34px : 0px) + root.map-full + (Scr.sets.length - 3) * 34px - root.room;
     property <bool> low: root.over > 0px;
     width: 380px;
     height: vl.preferred-height;
@@ -282,6 +282,7 @@ export component ScreensMenu inherits MenuIn {
                     Text { x: 130px; width: 40px; text: Math.round(mvs.v * 100) + "%"; font-size: T.fs-s; color: T.muted; horizontal-alignment: right; vertical-alignment: center; }
                 }
             }
+            if MyCam.can-record: OnOff { icon: MyCam.ic; text: Tr.t("Camera"); on: MyCam.recording; flip => { Rcd.set("camera_on", MyCam.recording ? "false" : "true"); } }
             if !root.low && Rcd.mic: OnOff { icon: MicIc.keys; text: Tr.t("Push-to-talk"); on: Rcd.ptt; flip => { Rcd.ptt = !Rcd.ptt; Rcd.set("push_to_talk", Rcd.ptt ? "true" : "false"); } }
             if !root.low: OnOff { icon: MicIc.games; text: Tr.t("Record whole games"); on: Rcd.auto; flip => { Rcd.auto = !Rcd.auto; Rcd.set("auto_record", Rcd.auto ? "true" : "false"); } }
         }

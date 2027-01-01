@@ -31,6 +31,8 @@ const FAILS: &str = "update_swap_fails";
 /// the version that doesn't start on this PC
 const NO_START: &str = "update_no_start";
 const FROM: &str = "--updated-from";
+/// the version that lies ready for the next start, and its folder
+const LATER: &str = "update_later";
 /// a slow drive took 107 s for all of it
 const SETUP_MAX: Duration = Duration::from_secs(5 * 60);
 const START_MAX: Duration = Duration::from_secs(120);
@@ -50,6 +52,14 @@ pub const STAYS_OPEN: &str = "Echo stays open and restarts by itself.";
 pub const AFTER_RECORD: &str = "Echo restarts for the update when your recording has stopped.";
 pub fn installing(version: &str) -> String {
     format!("Installing Echo {version}…")
+}
+
+pub const LOADING: &str = "Getting the update…";
+pub const GO_ON: &str = "You can keep using Echo.";
+pub const RESTARTING: &str = "Restarting Echo…";
+pub const RESTART_OR_DONE: &str = "Restart to use it now. Or click Done, and Echo opens with it next time.";
+pub fn installed(version: &str) -> String {
+    format!("Echo {version} is installed")
 }
 
 pub enum No {
@@ -144,9 +154,64 @@ pub fn early() {
     if std::env::args().nth(1).as_deref() == Some("--selftest") {
         std::process::exit(0);
     }
-    if !echo_core::net::ORIGINAL { return; }
-    if let Some(d) = home() {
+    // the copy Huss builds lies in the original's folder: nothing there is this one's to mend
+    if let Some(d) = home().filter(|d| echo_core::net::ORIGINAL || d.join("LICENSE.txt").exists()) {
         mend(&d);
+    }
+}
+
+/// A version that was installed while Echo ran is used from the next start on, whoever ends this one (Done in the card, Quit, Windows)
+pub fn keep_for_start(version: &str, stage: &Path) {
+    crate::lib_fx::ui_set(LATER, serde_json::json!({ "v": version, "at": stage.to_string_lossy() }));
+}
+pub fn keep_nothing() {
+    if !crate::lib_fx::ui_get(LATER).is_null() {
+        crate::lib_fx::ui_set(LATER, serde_json::Value::Null);
+    }
+}
+
+/// main(), before there is a window: such a version takes its place now, and this process gives way to it. Tried once: whatever goes
+/// wrong, this Echo opens as it is and offers the update again.
+pub fn use_ready() {
+    let v = crate::lib_fx::ui_get(LATER);
+    let (Some(version), Some(stage)) = (v["v"].as_str(), v["at"].as_str().map(PathBuf::from)) else { return };
+    // an Echo that runs from this folder keeps its files; the start that finds none uses it
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let me = std::process::id();
+    #[cfg(windows)]
+    let others = {
+        let mine = home().map(|d| d.join(updswap::EXE).to_string_lossy().to_lowercase());
+        // (one that won't say where it lies may be this folder's, started as administrator)
+        echo_core::winutil::processes().iter().filter(|p| p.0 != me && p.2.starts_with("echoclip.exe")).any(|p| echo_core::winutil::exe_path(p.0).is_none_or(|e| Some(e.to_lowercase()) == mine))
+    };
+    #[cfg(not(windows))]
+    let others = me == 0;
+    if others || from(&args).is_some() {
+        return;
+    }
+    keep_nothing();
+    // (the folder has to be one of this Echo's own, whatever stands in the file)
+    let own = stage.parent().map(Path::to_path_buf) == home() && stage.file_name().is_some_and(|n| n.to_string_lossy().starts_with(updswap::STAGE));
+    if !own || off() || !crate::setup::ver_gt(version, &crate::setup::version()) {
+        return;
+    }
+    // the new Echo leaves its sign in the folder with the number of the one that started it
+    let mine = stage.with_file_name(format!("{}{me}", updswap::STAGE));
+    if let Err(e) = std::fs::rename(&stage, &mine) {
+        return log_line(&format!("update: {version} can't be used - {e}"));
+    }
+    log_line(&format!("update: {version} was installed before, this start uses it"));
+    note(version, None, true);
+    match exchange(&mine).map_err(No::Broken).and_then(|files| start_new(files, &mine, &args)) {
+        Ok(_) => {
+            note(version, None, false);
+            echo_core::recorder::log_flush();
+            std::process::exit(0);
+        }
+        Err(no) => {
+            note(version, Some(&no), false);
+            log_line(&format!("update: {version} not used - {}", no.says().0));
+        }
     }
 }
 
@@ -329,10 +394,11 @@ pub fn exchange(stage: &Path) -> Result<updswap::Swap, String> {
 
 /// On a worker: the new Echo starts, and has to get as far as waiting for this one (`wait_for_old`). An error = the old files are back
 /// (or come back, `put_away`) and this Echo goes on.
-pub fn start_new(files: updswap::Swap, stage: &Path) -> Result<Child, No> {
+/// `args`: what else it's told (Windows started Echo: it stays in the tray).
+pub fn start_new(files: updswap::Swap, stage: &Path, args: &[String]) -> Result<Child, No> {
     let exe = stage.parent().unwrap_or(stage).join(updswap::EXE);
     let mut c = Command::new(exe);
-    c.args([FROM, &std::process::id().to_string()]);
+    c.args([FROM, &std::process::id().to_string()]).args(args);
     match got_there(c, &stage.join(updswap::HERE), START_MAX) {
         Ok(child) => {
             registry_version(&files.version);
@@ -527,7 +593,7 @@ mod registry {
     use std::path::Path;
     use windows_sys::Win32::System::Registry::{RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ};
 
-    const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Echo";
+    const KEY: &str = if echo_core::net::ORIGINAL { r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Echo" } else { r"Software\Microsoft\Windows\CurrentVersion\Uninstall\HussEcho" };
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain([0]).collect()

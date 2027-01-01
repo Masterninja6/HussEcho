@@ -678,7 +678,7 @@ pub fn redraw() {
 }
 
 // ---------- updates ----------
-fn version() -> String {
+pub(crate) fn version() -> String {
     std::env::var("ECHO_FAKE_VERSION").unwrap_or_else(|_| crate::lib_set::app_version())
 }
 
@@ -854,7 +854,7 @@ fn in_flatpak() -> bool {
 /// the card's button: Echo's updCheck labels
 pub(crate) fn install_label() -> &'static str {
     if can_self_update() {
-        "Restart Echo"
+        "Install"
     } else if pkg_managed() {
         "How to update"
     } else if in_flatpak() || linux_update_cmd().is_some() {
@@ -872,12 +872,20 @@ fn wire_updates(app: &AppWindow) {
         if u.get_busy() {
             return;
         }
-        if u.get_btn() == "Got it" {
+        if u.get_done() {
+            crate::autoupd::swap::restart(&a);
+        } else if u.get_btn() == "Got it" {
             u.set_on(false);
             u.set_older_on(false);
         } else {
             install(&a);
         }
+    });
+    let w = app.as_weak();
+    app.global::<Upd>().on_done_clicked(move || {
+        let Some(a) = w.upgrade() else { return };
+        a.global::<Upd>().set_done(false);
+        a.global::<Upd>().set_on(false);
     });
     app.global::<Upd>().on_all_clicked(|| crate::open_url(if echo_core::net::ORIGINAL { "https://echoclip.link/changelog" } else { crate::hussupd::PAGE }));
 }
@@ -1220,7 +1228,11 @@ pub fn check_updates(a: &AppWindow, by_hand: bool) {
                     crate::lib_fx::ui_set("whatsnew", serde_json::json!({ "v": ver, "notes": notes }));
                     let u = a.global::<Upd>();
                     // a download / install already running keeps its "Updating…" button
-                    if !u.get_busy() {
+                    if crate::autoupd::swap::lies_ready(&ver) && !u.get_busy() {
+                        // installed already, and "Done" was clicked: only who asks sees it again
+                        if by_hand { crate::autoupd::swap::installed(&a, &ver); }
+                    } else if !u.get_busy() {
+                        u.set_done(false);
                         u.set_title("Update ready".into());
                         u.set_text(if notes.is_empty() { format!("Echo {ver} is here (you have {cur}).") } else { format!("Echo {ver} is here (you have {cur}). What's new: {notes}") }.into());
                         u.set_btn(install_label().into());
@@ -1397,6 +1409,7 @@ fn offer_gone(a: &AppWindow) {
         u.set_on(false);
     }
     if had {
+        crate::autoupd::swap::forget(a);
         crate::tray::update_gone();
     }
 }
@@ -1436,12 +1449,33 @@ fn load_and_start(a: &AppWindow) {
     if !crate::updrun::room() {
         return crate::toast(a, crate::updrun::NO_ROOM);
     }
+    card.set_done(false);
     card.set_busy(true);
     card.set_btn("Updating…".into());
+    crate::autoupd::swap::step(a, crate::updrun::LOADING, "", -1.0);
     // asks the server first (above): install_now runs from its answer
     RETRIED.with(|c| c.set(false));
     INSTALL_AFTER.with(|c| c.set(true));
     check_updates(a, false);
+}
+
+/// How far the download is, in the card ("43%  ·  56 of 131 MB")
+fn follow_card(w: slint::Weak<AppWindow>, id: Option<i32>) -> impl FnMut(u64, u64) {
+    let mut last: Option<std::time::Instant> = None;
+    move |got, all| {
+        if all == 0 || got < all && last.is_some_and(|t| t.elapsed() < Duration::from_millis(200)) {
+            return;
+        }
+        last = Some(std::time::Instant::now());
+        let (part, mb) = (got as f32 / all as f32, |b: u64| b.div_ceil(1_000_000));
+        let text = format!("{:.0}%  ·  {} of {} MB", part * 100.0, mb(got), mb(all));
+        let _ = w.upgrade_in_event_loop(move |a| {
+            let u = a.global::<Upd>();
+            u.set_part(part);
+            u.set_detail(text.as_str().into());
+            if let Some(id) = id { crate::prog_set(id, None, Some(&text), Some(part * 100.0)); }
+        });
+    }
 }
 
 /// The download + install of the offer the server just confirmed (install, after its fresh check).
@@ -1462,14 +1496,20 @@ fn install_now(a: &AppWindow) {
         card.set_btn("Try again".into());
         crate::toast(a, e);
     };
-    let id = crate::prog_box(&format!("Downloading Echo {}…", u.version));
-    crate::prog_set(id, None, None, Some(-1.0));
+    crate::autoupd::swap::step(a, &format!("Downloading Echo {}…", u.version), "", -1.0);
+    // without names the sidebar has no room for the card
+    let id = a.get_slim().then(|| {
+        let id = crate::prog_box(&format!("Downloading Echo {}…", u.version));
+        crate::prog_set(id, None, None, Some(-1.0));
+        id
+    });
+    let mut on = follow_card(a.as_weak(), id);
     let (w, version) = (a.as_weak(), u.version.clone());
     crate::lib_net::bg(
-        move || fetch_with(&u, &mut crate::notes::follow(id)),
+        move || fetch_with(&u, &mut on),
         move |r| {
             let Some(a) = w.upgrade() else { return };
-            crate::prog_done(id, 400);
+            if let Some(id) = id { crate::prog_done(id, 400); }
             match r {
                 // the file may have changed under the offer (a publish in between): ask once more, then say it
                 Err(e) if !RETRIED.with(|c| c.replace(true)) => {

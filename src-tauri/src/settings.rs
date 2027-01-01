@@ -187,6 +187,11 @@ pub struct Settings {
     /// privacy hotkey: pauses recording and empties the replay buffer, press again to record again ("" = off;
     /// 29 Nov 2026, from iKoch)
     pub privacy_key: String,
+    /// 31 Dec 2026 (for Huss): the key that switches the camera on and off ("" = none), which camera ("" = the first), and how it looks in
+    /// new clips (pl_cam.rs `Look`)
+    pub camera_key: String,
+    pub camera_device: String,
+    pub cam_look: String,
     /// empty the replay buffer after every saved clip, so the next clip never repeats the same moments
     pub clear_after_clip: bool,
     /// the app's language ("" = the system's; "en", "de", ... = prototype-native/src/i18n.rs LANGS). 29 Nov 2026
@@ -430,6 +435,9 @@ impl Default for Settings {
             keys_on_clips: false,
             keys_look: String::new(),
             privacy_key: String::new(),
+            camera_key: "Shift+F8".into(),
+            camera_device: String::new(),
+            cam_look: String::new(),
             clear_after_clip: false,
             language: String::new(),
             push_to_talk: false,

@@ -35,7 +35,7 @@ fn defaults() -> Value {
         "bookmark_key": "Shift+F9", "show_overlay": true, "on_this_day": true, "idle_pause_min": 10,
         "copy_default": "full", "fit_res": 0, "fit_fps": 0, "discord_free_mb": 20.0, "discord_basic_mb": 50.0, "discord_nitro_mb": 1000.0, "discord_custom_mb": 100.0,
         "games": [], "only_while_game": false, "record_discord_calls": false, "sound_on_mark": true, "sound_on_shot": true, "sound_on_stop": true,
-        "sound_files": {}, "session_key": "", "mic_mute_key": "", "show_key": "", "privacy_key": "", "clear_after_clip": false, "auto_record": false, "auto_record_wait": 0, "language": "", "push_to_talk": false, "ptt_key": "", "ptt_key2": "", "ptt_key3": "",
+        "sound_files": {}, "session_key": "", "mic_mute_key": "", "show_key": "", "privacy_key": "", "camera_key": "Shift+F8", "camera_device": "", "cam_look": "", "clear_after_clip": false, "auto_record": false, "auto_record_wait": 0, "language": "", "push_to_talk": false, "ptt_key": "", "ptt_key2": "", "ptt_key3": "",
         "mic_denoise": true, "keys_on_clips": false, "cleanup_days": 0, "lib_view": "grid",
         "shrink_old": false, "shrink_days": 30, "shrink_av1": true, "smart_bitrate": true, "capture_cursor": true, "hdr_convert": true,
         "share_watermark": true, "cloud_1440": false, "smart_quality": 72, "pad_buttons": 0, "pad_seconds": 0, "watermark_style": "off", "watermark_size": 100,
@@ -197,6 +197,8 @@ impl Store {
                 crate::import::tick(&k[crate::import::TICK.len()..], val == "true");
                 return None;
             }
+            // the camera goes to that corner, the rest of how it looks stays (pl_cam.rs)
+            "cam_corner" => self.write(&[("cam_look", json!(crate::pl_cam::in_corner(&self.s("cam_look"), val)))]),
             "rec_when" => self.write(&[("only_while_game", json!(val != "all")), ("record_discord_calls", json!(val == "calls"))]),
             // "always" leaves the other one as it is: it does nothing then
             "admin_when" => match val {
@@ -384,6 +386,7 @@ impl Store {
             "mute" => Some("mic_mute_key"),
             "show" => Some("show_key"),
             "privacy" => Some("privacy_key"),
+            "camera" => Some("camera_key"),
             _ => None,
         };
         let names = |i: &str| match i {
@@ -393,6 +396,7 @@ impl Store {
             "mute" => "Mute mic",
             "show" => "Show / hide Echo",
             "privacy" => "Privacy",
+            "camera" => "Camera",
             p if ptt(p) => "Push-to-talk",
             _ => "another save key",
         };
@@ -405,7 +409,7 @@ impl Store {
         };
         // 16 Dec 2026: Privacy and push-to-talk joined the list - a clip key on the Privacy key saved and wiped the buffer
         // in one press, one on a push-to-talk key saved a clip at every talk (only while push-to-talk is on)
-        let mut all: Vec<String> = ["shot", "mark", "long", "mute", "show", "privacy"].iter().map(|s| s.to_string()).collect();
+        let mut all: Vec<String> = ["shot", "mark", "long", "mute", "show", "privacy", "camera"].iter().map(|s| s.to_string()).collect();
         all.extend((0..hk.len()).map(|i| format!("hk:{i}")));
         if self.b("push_to_talk") || ptt(&me) {
             all.extend(["ptt", "ptt2", "ptt3"].map(String::from));
@@ -1058,6 +1062,10 @@ impl Store {
                 let gpus: Vec<_> = echo_core::encgpu::options(&echo_core::encgpu::cards()).into_iter().map(|(k, l)| opt(&k, &l)).collect();
                 if gpus.len() > 2 { cap.push(self.sel("encoder_gpu", "Recording GPU", "Which graphics card encodes your clips. Auto is the fastest. Another card can help in games that need all of the first one.", gpus)); }
                 if cfg!(windows) { cap.push(self.sw("hdr_convert", "HDR compatibility", "Turn this on if you use an HDR monitor. Clips and screenshots get normal colours instead of washed out ones. It does nothing on a normal monitor.")); }
+                if cfg!(windows) {
+                    let cams = crate::camkey::choices(&self.s("camera_device")).iter().map(|(k, l)| opt(k, l)).collect();
+                    cap.push(self.sel("camera_device", "Camera", "Shown in a corner of your clips while you have it on. The switch, its key and its corner are under Hotkeys. You can move it, hide it or remove it later.", cams));
+                }
                 cap.push(self.sw("capture_cursor", "Mouse pointer", "Show the mouse pointer in clips, such as in menus and inventories. It isn't shown while the game hides it."));
                 cap.push(self.seg(
                     "codec",

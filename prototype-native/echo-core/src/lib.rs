@@ -133,6 +133,12 @@ pub mod monmap; // the monitors as Windows has them: place, size, name, number
 #[path = "../../../src-tauri/src/extramon.rs"]
 pub mod extramon; // the other monitors are recorded too, as further video tracks of the clip
 #[cfg(windows)]
+#[path = "../../../src-tauri/src/camera.rs"]
+pub mod camera; // your camera beside the game, as one more video track; tests run on Windows
+#[cfg(windows)]
+#[path = "../../../src-tauri/src/camcut.rs"]
+pub mod camcut; // the background behind you taken out of it
+#[cfg(windows)]
 #[path = "../../../src-tauri/src/gpuinfo.rs"]
 pub mod gpuinfo;
 #[cfg(windows)]

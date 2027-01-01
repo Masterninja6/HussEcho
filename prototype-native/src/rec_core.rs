@@ -150,6 +150,9 @@ const MIC_MUTE: u32 = u32::MAX - 2;
 const PRIVACY: u32 = u32::MAX - 4;
 /// privacy mode is on (until the key is pressed again or Echo restarts)
 static PRIVACY_ON: AtomicBool = AtomicBool::new(false);
+pub fn private() -> bool {
+    PRIVACY_ON.load(Ordering::Relaxed)
+}
 /// Show / hide Echo (showkey.rs; echo-core's hotkey_linux.rs knows this id for KDE's portal)
 const SHOW: u32 = crate::showkey::SHOW;
 
@@ -853,6 +856,7 @@ fn draw_status(a: &AppWindow) {
     a.global::<crate::Cm>().set_links(echo_core::net::ORIGINAL);
     a.global::<crate::Cm>().set_here(!cfg.cloud_accounts.is_empty());
     crate::hdr_home::first_auto(a, cfg.auto_record);
+    crate::camkey::show(a);
     crate::hdr_home::first_mic(a, cfg.mic, cfg.push_to_talk, cfg.mic_volume);
     match r.session_secs() {
         Some(s) => {
@@ -926,6 +930,7 @@ fn draw_game(a: &AppWindow, r: &Recorder, paused: &str, on: bool) {
 fn register_hotkeys(cfg: &Settings) {
     recorder::PTT_ON.store(cfg.push_to_talk && !cfg.ptt_keys().is_empty(), Ordering::Relaxed);
     crate::recswitches::set(); // what the server switched off in the recorder
+    crate::camkey::configure(cfg);
     #[cfg(target_os = "linux")]
     echo_core::hotkey::X11_OFF.store(crate::crashmark::off("x11_keys"), Ordering::Relaxed); // X11 keys (hotkey_linux.rs)
     #[cfg(any(windows, target_os = "linux"))]
@@ -937,6 +942,7 @@ fn register_hotkeys(cfg: &Settings) {
         if !cfg.mic_mute_key.is_empty() { list.push((cfg.mic_mute_key.clone(), MIC_MUTE)); }
         if !cfg.show_key.is_empty() { list.push((cfg.show_key.clone(), SHOW)); }
         if !cfg.privacy_key.is_empty() { list.push((cfg.privacy_key.clone(), PRIVACY)); }
+        if cfg!(windows) && !cfg.camera_key.is_empty() { list.push((cfg.camera_key.clone(), crate::camkey::CAMERA)); }
         echo_core::hotkey::set_ptt_keys(if cfg.push_to_talk { cfg.ptt_keys() } else { vec![] }.as_slice());
         for bad in echo_core::hotkey::set(&list) {
             recorder::log_line(&format!("hotkey {bad} invalid"));
@@ -948,6 +954,7 @@ fn register_hotkeys(cfg: &Settings) {
     echo_core::voicecmd::configure(cfg.voice_clip, &cfg.mic_device, &crate::i18n::current());
 }
 fn start_hotkeys() {
+    crate::camkey::start();
     // 18 Dec 2026: "Echo clip it" / "Echo clip that" saves a clip like the first clip key (voicecmd/)
     echo_core::voicecmd::on_command(Box::new(|| { std::thread::spawn(|| { let _ = do_save(None); }); }));
     #[cfg(any(windows, target_os = "linux"))]
@@ -958,6 +965,7 @@ fn start_hotkeys() {
         MIC_MUTE => do_mic_mute(),
         SHOW => crate::showkey::pressed(),
         PRIVACY => do_privacy(),
+        crate::camkey::CAMERA => crate::camkey::toggle(PRIVACY_ON.load(Ordering::Relaxed)),
         s => { let _ = do_save(Some(s)); }
     }));
 }
@@ -1090,6 +1098,7 @@ pub fn do_privacy() {
         return;
     }
     PRIVACY_ON.store(true, Ordering::Relaxed);
+    crate::camkey::off();
     #[cfg(windows)]
     echo_core::extramon::privacy(true);
     if recstart::call_off() { crate::hdr_home::called_off(); }

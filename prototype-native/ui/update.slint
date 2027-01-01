@@ -19,8 +19,14 @@ export global Upd {
     in-out property <string> all;            // the link after the older list
     in-out property <bool> older-on;
     in-out property <bool> busy;             // "Updating…" - the button does nothing until it fails
+    // 31 Dec 2026: an update a click started is followed in the card itself: download, install, then Restart or Done
+    in-out property <string> step;           // "Installing Echo 1.2.0…" while busy, "Echo 1.2.0 is installed" when done
+    in-out property <string> detail;         // "43%  ·  56 of 131 MB"
+    in-out property <float> part: -1;        // 0..1, less than 0 = nobody knows how long
+    in-out property <bool> done;
     callback clicked();
     callback all-clicked();
+    callback done-clicked();
 }
 
 component UpdLink inherits Text {
@@ -50,6 +56,8 @@ export component UpdCard inherits Rectangle {
     // 16 Dec 2026: the original card showed the whole What's new on hover (a tooltip); here a click on the text opens
     // all of it and a second click folds it again
     property <bool> full;
+    property <bool> at-work: Upd.busy && Upd.step != "";
+    property <bool> offer: !root.at-work && !Upd.done;
     height: l.preferred-height;
     border-radius: T.r-l;
     border-width: 1phx;
@@ -61,14 +69,66 @@ export component UpdCard inherits Rectangle {
         padding-top: 12px;
         padding-bottom: 12px;
         spacing: 6px;
-        Text {
+        if root.offer: Text {
             text: Tr.t(Upd.title);
             font-size: T.fs-s;
             font-weight: 700 + T.fw;
             color: T.text;
         }
+        if !root.offer: Text {
+            text: Tr.t(Upd.step);
+            font-size: T.fs-s;
+            font-weight: 700 + T.fw;
+            color: T.text;
+            wrap: word-wrap;
+        }
+        if !root.offer && Upd.detail != "": Text {
+            text: Tr.t(Upd.detail);
+            font-size: T.fs-s;
+            color: T.muted;
+            wrap: word-wrap;
+        }
+        if root.at-work: Rectangle {
+            height: 14px;
+            Rectangle {
+                y: 4px;
+                height: 6px;
+                border-radius: 3px;
+                background: T.text.with-alpha(0.10);
+                clip: true;
+                if Upd.part >= 0: Rectangle {
+                    x: 0;
+                    width: parent.width * clamp(Upd.part, 0, 1);
+                    border-radius: 3px;
+                    background: T.accent;
+                    animate width { duration: 200ms; }
+                }
+                if Upd.part < 0: Rectangle {
+                    x: (parent.width + self.width) * mod(animation-tick() / 1.6s, 1) - self.width;
+                    width: parent.width * 35%;
+                    border-radius: 3px;
+                    background: T.accent;
+                }
+            }
+        }
+        if Upd.done && !root.at-work: HorizontalLayout {
+            spacing: 8px;
+            Btn {
+                width: (root.width - 34px) / 2;
+                height: 32px;
+                text: Tr.t("Restart");
+                primary: true;
+                clicked => { Upd.clicked(); }
+            }
+            Btn {
+                width: (root.width - 34px) / 2;
+                height: 32px;
+                text: Tr.t("Done");
+                clicked => { Upd.done-clicked(); }
+            }
+        }
         // #updtext: -webkit-line-clamp 4; opened: as long as the window allows
-        ut := Text {
+        if root.offer: ut := Text {
             property <length> four: 4 * (self.font-metrics.ascent - self.font-metrics.descent) * 1.15 + 1px; // 4 lines (line gap ~15%)
             property <bool> cut: self.preferred-height > self.four;
             text: Tr.t(Upd.text);
@@ -88,11 +148,11 @@ export component UpdCard inherits Rectangle {
             }
         }
         // #updmore: max-height clamp(54px, 100vh - 600px, 190px), scrolls
-        if Upd.more != "" && !Upd.older-on: UpdLink {
+        if root.offer && Upd.more != "" && !Upd.older-on: UpdLink {
             text: Tr.t(Upd.more);
             clicked => { Upd.older-on = true; }
         }
-        if Upd.older-on: Rectangle {
+        if root.offer && Upd.older-on: Rectangle {
             height: min(ol.preferred-height, clamp(root.win-h - 600px, 54px, 190px));
             Flickable {
                 width: parent.width;
@@ -116,7 +176,7 @@ export component UpdCard inherits Rectangle {
             }
         }
         // Echo's button:disabled while "Updating…"
-        Rectangle {
+        if root.offer: Rectangle {
             height: 32px;
             opacity: Upd.busy ? 0.55 : 1;
             Btn {

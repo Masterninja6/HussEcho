@@ -487,6 +487,12 @@ pub fn ov(m: &crate::mpv::Mpv, args: &[&str]) {
     OV_NEW.with(|o| o.set(true));
 }
 
+/// the same without waiting for mpv, which may be seeking: for what follows the mouse. In turn with each other, not with `ov`.
+pub fn ov_soon(m: &crate::mpv::Mpv, args: &[&str]) {
+    m.command_async(args);
+    OV_NEW.with(|o| o.set(true));
+}
+
 /// true once after an overlay changed: draw mpv's picture again even though mpv didn't flag a new frame
 pub fn take_new() -> bool {
     OV_NEW.with(|o| o.replace(false))

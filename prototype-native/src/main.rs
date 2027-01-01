@@ -208,6 +208,9 @@ mod keys; // keys on clips: noting (echo-core keytrail), saving, what's down at 
 mod goodbye; // the uninstaller asks why
 mod rowfit; // how many clips fit in a row
 mod screens; // Game / Desktop and the monitors to record (the status in the title bar)
+mod camkey; // your camera in clips: the key and the choice of camera
+mod pl_camlift; // it follows the mouse while you move it
+mod pl_cam; // your camera in the player: move it, size it, hide it, take it out
 mod pl_mons; // the monitors of a clip: which one you see, which ones Save keeps
 mod pl_tracks; // Trim > Audio: the clip's sounds one by one
 mod hussupd; // HussEcho's own updates, from Huss's GitHub page
@@ -812,6 +815,7 @@ fn main() {
     if popup::test_hook() {
         return; // ECHO_POPUP_TEST=1: only the in-game popup, nothing else (popup.rs)
     }
+    updrun::use_ready(); // "Done" was clicked after an update: this start is the one that uses it
     let app = AppWindow::new().expect("window");
     i18n::set_lang(&i18n::saved_lang());
     i18n::hook_app(&app);
@@ -1449,6 +1453,8 @@ fn main() {
         })
     };
     monlist::fill(&store, { let r = srefresh.clone(); move || r() });
+    camkey::show(&app);
+    camkey::fill({ let r = srefresh.clone(); move || r() });
     screens::wire(&app, store.clone(), srefresh.clone());
     lib_set::keep_refresh(srefresh.clone()); // the Storage limit's clean-up redraws the page
     hdr_home::wire(&app, srefresh.clone()); // 10 Nov: KDE keys re-read, "On this day" buttons
@@ -1498,6 +1504,9 @@ fn main() {
             }
             if w.upgrade().is_some_and(|a| hk_len::custom(&a, &k, &v)) {
                 return; // the length list's "Custom…" asks first, then sets it
+            }
+            if w.upgrade().is_some_and(|a| camkey::set(&a, &k, &v, rec_core::private())) {
+                return; // your camera, on or off until Echo closes
             }
             if w.upgrade().is_some_and(|a| cloud::own_pick(&a, &k, &v) || lib_set::cloud_limit(&a, &store, &k, &v) || lib_set::sound_row(&a, &store, &*r, &k, &v) || copy::privacy::set(&a, &k, &v)) {
                 return; // the "Own server…" menu pick / a sound's list / Settings > Community's choices, not a setting
@@ -1631,6 +1640,7 @@ fn main() {
                         "mute" => "mic_mute_key",
                         "show" => "show_key",
                         "privacy" => "privacy_key",
+                        "camera" => "camera_key",
                         p => echo_core::settings::ptt_slot(p).unwrap_or("ptt_key"),
                     };
                     msg = st.set(k, "");
@@ -2706,6 +2716,7 @@ fn main() {
             let job = move || -> Result<(PathBuf, PathBuf, Option<f64>), String> {
                 // cuts re-encode with Echo's chain (AMF -> NVENC -> QSV -> libx264)
                 pl_actions::make(&ff, &src, &tmp, &cut, &pl_actions::bar_ticker(pb))?;
+                if cut.pick.is_none() { pl_cam::copied(&src, &out); } // its camera stands where it did
                 if let Err(e) = std::fs::rename(&tmp, &out) {
                     let _ = std::fs::remove_file(&tmp);
                     return Err(e.to_string());
@@ -3559,8 +3570,12 @@ fn main() {
             let hw = m.val("hwdec-current").unwrap_or_default();
             if let Some(l) = mpv::copy_back_if_needed(m, &mut p.hwdec, &hw) { log_to(&mut p.log, l); }
             let codec = m.val("video-format").unwrap_or_default();
-            let (vw, vh) = (m.val("video-params/w").unwrap_or_default(), m.val("video-params/h").unwrap_or_default());
-            let vfps = m.val_f64("container-fps").unwrap_or(0.0);
+            let (vw, mut vh) = (m.val("video-params/w").unwrap_or_default(), m.val("video-params/h").unwrap_or_default());
+            if let Some((_, pic)) = pl_mons::cam_seen() { vh = pic.1.to_string(); } // mpv's is the game and your camera together
+            // several pictures put together have no rate of their own in mpv: the first one's (the game's)
+            let vfps = m.val_f64("container-fps").filter(|f| *f > 0.0)
+                .or_else(|| (0..4).filter(|i| m.val(&format!("track-list/{i}/type")).as_deref() == Some("video")).find_map(|i| m.val_f64(&format!("track-list/{i}/demux-fps"))))
+                .unwrap_or(0.0);
             if !p.info_done && !vw.is_empty() {
                 p.info_done = true;
                 log_to(&mut p.log, crate::specs::set_player_decode(&hw, &codec));

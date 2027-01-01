@@ -76,6 +76,7 @@ pub fn kde_blocks(a: &AppWindow, st: &crate::settings::Store, id: &str) -> bool 
         "mute" => st.s("mic_mute_key"),
         "show" => st.s("show_key"),
         "privacy" => st.s("privacy_key"),
+        "camera" => st.s("camera_key"),
         _ => id
             .strip_prefix("hk:")
             .and_then(|n| n.parse::<usize>().ok())

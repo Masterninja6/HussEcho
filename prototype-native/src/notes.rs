@@ -451,22 +451,6 @@ pub fn rate(id: i32, got: u64, total: u64) -> Option<String> {
     Some(format!("{spd} · {} left", left((total - got) as f64 / speed)))
 }
 
-/// For a download on a worker: its box shows how far it is and the speed, four times a second at most
-pub fn follow(id: i32) -> impl FnMut(u64, u64) {
-    let mut last: Option<Instant> = None;
-    move |got, all| {
-        if all == 0 || got < all && last.is_some_and(|t| t.elapsed() < Duration::from_millis(250)) {
-            return;
-        }
-        last = Some(Instant::now());
-        let _ = slint::invoke_from_event_loop(move || {
-            let pct = got as f64 * 100.0 / all as f64;
-            let text = rate(id, got, all).unwrap_or_else(|| format!("{pct:.0}%"));
-            prog_set(id, None, Some(&text), Some(pct as f32));
-        });
-    }
-}
-
 /// "12 s", "3 min", "1 h 5 min"
 pub fn left(secs: f64) -> String {
     let s = secs.max(1.0).round() as u64;

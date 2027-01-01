@@ -6,7 +6,7 @@ use super::*;
 
 /// Downloads like download(), then checks the file's fingerprint ("sha256:<hex>" or "sha1:<hex>") before it's used -
 /// a hacked or broken download is deleted instead of being run. "" = no check possible.
-pub(super) fn download_checked(url: &str, to: &Path, want: &str) -> Result<(), String> {
+pub(crate) fn download_checked(url: &str, to: &Path, want: &str) -> Result<(), String> {
     download(url, to)?;
     if want.is_empty() { return Ok(()); }
     let (alg, hex) = want.split_once(':').ok_or("bad checksum")?;

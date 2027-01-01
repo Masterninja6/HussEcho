@@ -63,7 +63,7 @@ fn view_input(pick: Option<&crate::pl_mons::Pick>, a: f64, b: f64) -> String {
 
 #[test]
 fn a_still_uses_the_chosen_video() {
-    let pick = crate::pl_mons::Pick { mons: vec![], on: vec![2] };
+    let pick = crate::pl_mons::Pick { mons: vec![], on: vec![2], cam: None, hid: false };
     assert_eq!(view_input(None, 0.0, 9.0), "[0:v:0]");
     assert_eq!(view_input(Some(&pick), 0.0, 9.0), "[0:v:2]");
 }
@@ -187,7 +187,18 @@ pub fn make(ff: &Path, src: &Path, out: &Path, cut: &Trim, tick: &dyn Fn(f64)) -
         let keep: Vec<(f64, f64)> = cut.keep.iter().map(|k| ((k.0 - at).max(0.0), k.1 - at)).collect();
         crate::pl_tracks::save(ff, from, whole, cut.sound.as_ref(), out, &|to| encode_trim(ff, from, s0, s1, &keep, cut.has_cuts(), dur, to, tick), s1 - s0, tick)
     };
+    if let Some(n) = cut.no_cam { return without_cam(ff, src, n, out, &|t| tick((t / cut.dur.max(0.1)).min(1.0))) }
     let Some(pick) = &cut.pick else { return plain(src, 0.0, cut.dur, cut.whole(), tick) };
+    // your camera without the room behind you, and that wasn't made yet: first that, or a friend would see the room
+    if let Some(c) = pick.cam.as_ref().filter(|c| c.look.cut && c.cam.mask.is_none() && pick.cam.as_ref().is_some_and(|c| c.in_part(cut.s0, cut.s1))) {
+        let with = out.with_extension(format!("cut.{}", out.extension().unwrap_or_default().to_string_lossy()));
+        let mut pick = pick.clone();
+        if let Some(p) = &mut pick.cam { p.cam.mask = Some(c.cam.index + 1); }
+        let cut = Trim { s0: cut.s0, s1: cut.s1, dur: cut.dur, keep: cut.keep.clone(), sound: cut.sound.clone(), pick: Some(pick), no_cam: None };
+        let r = crate::pl_cam::cut_out(src, &c.cam, &with, &|t| tick(t * 0.6)).and_then(|()| make(ff, &with, out, &cut, &|t| tick(0.6 + t * 0.4)));
+        let _ = std::fs::remove_file(&with);
+        return r;
+    }
     // the monitors first: one is copied and trimmed after it, several are made into one picture of the part that stays
     let one = pick.copies(cut.s0, cut.s1);
     let (a, b) = if one || cut.whole() { (0.0, cut.dur) } else { (cut.s0, cut.s1) };
@@ -207,6 +218,19 @@ pub fn make(ff: &Path, src: &Path, out: &Path, cut: &Trim, tick: &dyn Fn(f64)) -
         let _ = std::fs::remove_file(out);
     }
     r
+}
+
+/// `src` with its first `n` pictures and every sound, as they are: your camera behind them is gone
+fn without_cam(ff: &Path, src: &Path, n: usize, out: &Path, tick: &dyn Fn(f64)) -> Result<(), String> {
+    let mut tail: Vec<String> = (0..n).flat_map(|i| ["-map".to_string(), format!("0:v:{i}")]).collect();
+    tail.extend(["-map", "0:a?", "-c", "copy", "-map_metadata", "0"].map(String::from));
+    if joins(out) { tail.extend(["-movflags".into(), "+faststart".into()]); }
+    run_ff_prog(ff, &[], src, &tail.iter().map(String::as_str).collect::<Vec<_>>(), out, tick)
+}
+
+/// the pictures a trim leaves: your camera goes where it wasn't on in the part that stays (a monitor stays, or nothing is saved)
+fn stays(t: &echo_core::recorder::mp4box::VideoTrack, keep: &[(f64, f64)]) -> bool {
+    !crate::pl_cam::is_cam(&t.name) || keep.iter().any(|&(a, b)| t.from < b - 0.1 && t.to > a + 0.1)
 }
 
 /// The extracted track starts at its first picture. Cut in those coordinates, then
@@ -255,7 +279,9 @@ fn stream_offset(ff: &Path, src: &Path, i: usize) -> Result<f64, String> {
 /// [s0, s1] of src into out, with the picture of every monitor it has (extramon.rs): each is trimmed by itself, like a clip with
 /// one picture, then they are put together again under their names.
 pub fn encode_trim(ff: &Path, src: &Path, s0: f64, s1: f64, keep: &[(f64, f64)], has_cuts: bool, dur: f64, out: &Path, tick: &dyn Fn(f64)) -> Result<(), String> {
-    let mons = crate::pl_mons::inspect(ff, src)?;
+    let mut mons = crate::pl_mons::inspect(ff, src)?;
+    // (the camera's pictures are the last ones, so the others keep their numbers; it and its cut-out go together)
+    mons.retain(|t| stays(t, keep));
     if mons.len() < 2 {
         return one_trim(ff, src, s0, s1, keep, has_cuts, dur, out, tick);
     }
@@ -505,7 +531,7 @@ pub fn act(a: &AppWindow, p: &Rc<RefCell<Player>>, clip: &Path, thumbs: &Path, w
     }
     let view = {
         let (a, b) = if what == "gif" { (s0, s1.min(s0 + 30.0)) } else { (pos, pos) };
-        view_input(crate::pl_mons::wanted(&src).as_ref(), a, b)
+        view_input(crate::pl_mons::seen(&src).as_ref(), a, b)
     };
     match what {
         // P: the frame as a PNG in <clips>/Screenshots, also on the clipboard (Echo's frame_png command)
@@ -659,6 +685,27 @@ pub fn act(a: &AppWindow, p: &Rc<RefCell<Player>>, clip: &Path, thumbs: &Path, w
                 crate::cloud::when_free(a, vec![place.rel()], "Trimming once the upload is done…", move |a| replace(a, &p2, ff, place, th, cut));
             });
         }
+        // "Remove my background": the clip gets the cut-out of its camera, and the player shows it with that
+        "cutcam" => {
+            if !pl.get_busy() && !pl.get_gif_busy() {
+                let (p2, th) = (p.clone(), thumbs.to_path_buf());
+                crate::cloud::when_free(a, vec![place.rel()], "", move |a| cut_cam(a, &p2, ff, place, th));
+            }
+        }
+        // your camera out of the clip for good
+        "dropcam" => {
+            if pl.get_busy() || pl.get_gif_busy() {
+                return true;
+            }
+            let (p2, th) = (p.clone(), thumbs.to_path_buf());
+            confirm_box(a, "Remove your camera?", &format!("Your camera is deleted from \"{stem}\" for good. The game and the sound stay as they are. To only hide it, turn it off instead."), "Remove", move |a| {
+                crate::cloud::when_free(a, vec![place.rel()], "Removing it once the upload is done…", move |a| {
+                    let n = crate::pl_mons::monitors().max(1);
+                    let dur = p2.borrow().duration.max(0.0);
+                    replace(a, &p2, ff, place, th, Trim { no_cam: Some(n), ..Trim::of(0.0, dur, dur, |_| vec![]) })
+                });
+            });
+        }
         _ => return false,
     }
     true
@@ -674,10 +721,12 @@ pub struct Trim {
     pub sound: Option<crate::pl_tracks::Mix>,
     /// the monitors that stay (pl_mons.rs), None = all
     pub pick: Option<crate::pl_mons::Pick>,
+    /// your camera goes, these many pictures (the monitors) stay
+    pub no_cam: Option<usize>,
 }
 impl Trim {
     pub fn of(s0: f64, s1: f64, dur: f64, cuts: impl Fn(f64) -> Vec<(f64, f64)>) -> Trim {
-        Trim { s0, s1, dur, keep: crate::pl_cuts::kept(s0, s1, &cuts(dur)), sound: None, pick: None }
+        Trim { s0, s1, dur, keep: crate::pl_cuts::kept(s0, s1, &cuts(dur)), sound: None, pick: None, no_cam: None }
     }
     pub fn whole(&self) -> bool {
         !self.has_cuts() && self.s0 < 0.05 && self.s1 > self.dur - 0.05
@@ -801,7 +850,8 @@ fn replace(a: &AppWindow, p: &Rc<RefCell<Player>>, ff: PathBuf, clip: Place, thu
         return; // one job at a time
     }
     let Some(src) = clip.now() else { return toast(a, "That clip isn't there any more") };
-    let only_sound = cut.whole() && cut.sound.is_some() && cut.pick.is_none();
+    // (nothing moved to another time: its marks and pictures still fit)
+    let kept = if cut.no_cam.is_some() { Kept::All } else if cut.whole() && cut.sound.is_some() && cut.pick.is_none() { Kept::Times } else { Kept::Nothing };
     if cut.keep.is_empty() {
         toast(a, "Nothing left - the cuts cover the whole selection");
         return;
@@ -828,7 +878,7 @@ fn replace(a: &AppWindow, p: &Rc<RefCell<Player>>, ff: PathBuf, clip: Place, thu
     std::thread::spawn(move || {
         let tick = bar_ticker(pb);
         let r = crate::pl_mons::inspect(&ff, &src).and_then(|before| {
-            if cut.pick.as_ref().is_some_and(|p| p.mons != crate::pl_mons::read(&before)) {
+            if cut.pick.as_ref().is_some_and(|p| !p.fits(&before)) || cut.no_cam.is_some_and(|n| before.iter().position(|t| crate::pl_cam::is_cam(&t.name)) != Some(n)) {
                 return Err("The video tracks changed. Reopen this clip.".into());
             }
             if let Some(pick) = &cut.pick {
@@ -839,7 +889,7 @@ fn replace(a: &AppWindow, p: &Rc<RefCell<Player>>, ff: PathBuf, clip: Place, thu
                 let len = cut.keep.iter().map(|(a, b)| b - a).sum();
                 check_picture(&ff, &tmp, 0, &[(0.0, len)])?;
             }
-            let expected = if cut.pick.is_some() { 1 } else { before.len() };
+            let expected = if cut.pick.is_some() { 1 } else if let Some(n) = cut.no_cam { n } else if cut.whole() { before.len() } else { before.iter().filter(|t| stays(t, &cut.keep)).count() };
             if crate::pl_mons::inspect(&ff, &tmp)?.len() != expected {
                 return Err("The saved video is missing a track".into());
             }
@@ -854,7 +904,7 @@ fn replace(a: &AppWindow, p: &Rc<RefCell<Player>>, ff: PathBuf, clip: Place, thu
                 toast(&a, format!("Couldn't save: {e}"));
                 return;
             }
-            swap_in(&a, ff, tmp, src, thumbs, Old::Over, only_sound, move |a, res| {
+            swap_in(&a, ff, tmp, src, thumbs, Old::Over, kept, move |a, res| {
                 drop(held);
                 prog_done(pb, 300);
                 a.global::<Play>().set_busy(false);
@@ -865,6 +915,73 @@ fn replace(a: &AppWindow, p: &Rc<RefCell<Player>>, ff: PathBuf, clip: Place, thu
             });
         });
     });
+}
+
+/// The clip is written anew with one more picture, its camera's cut-out; nothing else in it changes. Not done = the switch goes back.
+fn cut_cam(a: &AppWindow, p: &Rc<RefCell<Player>>, ff: PathBuf, clip: Place, thumbs: PathBuf) {
+    use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
+    let (pl, g) = (a.global::<Play>(), a.global::<crate::MyCam>());
+    let Some(src) = clip.now().filter(|_| !pl.get_busy() && !pl.get_gif_busy()) else { return };
+    pl.set_busy(true);
+    g.set_cutting(0.0);
+    PL.with(|x| *x.borrow_mut() = Some(p.clone()));
+    let name = src.file_name().unwrap_or_default().to_string_lossy().to_string();
+    let tmp = thumbs.join(format!("{}.camcut.{}", src.file_stem().unwrap_or_default().to_string_lossy(), src.extension().unwrap_or_default().to_string_lossy()));
+    let (pb, stop) = (prog_box("Removing the background…"), Arc::new(AtomicBool::new(false)));
+    prog_set(pb, None, Some(&name), Some(0.0));
+    let s2 = stop.clone();
+    crate::prog_btn(pb, "Cancel", move || {
+        s2.store(true, Ordering::Relaxed);
+        prog_set(pb, None, Some("Stopping…"), None);
+    });
+    let (w, held) = (a.as_weak(), (echo_core::recorder::hold_clip(&src), clip.hold()));
+    std::thread::spawn(move || {
+        let (bar, w2, last) = (bar_ticker(pb), w.clone(), std::cell::Cell::new(0));
+        let tick = move |t: f64| {
+            bar(t);
+            let pct = (t * 100.0) as i32;
+            if last.replace(pct) != pct {
+                let _ = w2.upgrade_in_event_loop(move |a| a.global::<crate::MyCam>().set_cutting(pct as f32 / 100.0));
+            }
+        };
+        let r = crate::pl_mons::inspect(&ff, &src).and_then(|before| {
+            let cam = crate::pl_cam::split(&before).1.filter(|c| c.mask.is_none()).ok_or("The video tracks changed. Reopen this clip.")?;
+            echo_core::recorder::stopcopy::with(&stop, || crate::pl_cam::cut_out(&src, &cam, &tmp, &tick))?;
+            let after = crate::pl_mons::inspect(&ff, &tmp)?;
+            if after.len() != before.len() + 1 || after[..before.len()].iter().zip(&before).any(|(a, b)| a.name != b.name) {
+                return Err("The saved video is missing a track".into());
+            }
+            Ok(())
+        });
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(a) = w.upgrade() else { return };
+            let done = move |a: &AppWindow, r: Result<(), String>| {
+                drop(held);
+                prog_done(pb, 300);
+                a.global::<Play>().set_busy(false);
+                a.global::<crate::MyCam>().set_cutting(-1.0);
+                if let Err(e) = r {
+                    crate::pl_cam::cut_failed(a, &clip.now().unwrap_or_default());
+                    if !stop.load(Ordering::Relaxed) { toast(a, format!("Couldn't remove the background: {e}")); }
+                }
+            };
+            if let Err(e) = r {
+                let _ = std::fs::remove_file(&tmp);
+                return done(&a, Err(e));
+            }
+            swap_in(&a, ff, tmp, src, thumbs, Old::Over, Kept::All, done);
+        });
+    });
+}
+
+/// What still fits a clip after it was written anew
+#[derive(Clone, Copy, PartialEq)]
+pub enum Kept {
+    Nothing,
+    /// nothing moved to another time: its marks, its keys and its pictures
+    Times,
+    /// its sound too: only your camera changed
+    All,
 }
 
 /// what happens to the file whose place is taken
@@ -948,9 +1065,8 @@ fn patient_back(from: &Path, to: &Path, pause: std::time::Duration) -> Result<()
 
 /// The finished file `tmp` takes the place of the clip `src`: Echo's caches for the old one go, its card is loaded again, a copy in the
 /// cloud follows, and the player opens it like a fresh clip. When it can't, `src` stays as it was (`Old::Bin`: `tmp` stays too).
-/// `same_times`: only the sound is new, so its marks, keys and chosen picture still fit.
 #[allow(clippy::too_many_arguments)]
-fn swap_in(a: &AppWindow, ff: PathBuf, tmp: PathBuf, src: PathBuf, thumbs: PathBuf, old: Old, same_times: bool, done: impl FnOnce(&AppWindow, Result<(), String>) + Send + 'static) {
+fn swap_in(a: &AppWindow, ff: PathBuf, tmp: PathBuf, src: PathBuf, thumbs: PathBuf, old: Old, kept: Kept, done: impl FnOnce(&AppWindow, Result<(), String>) + Send + 'static) {
     let stem = src.file_stem().unwrap_or_default().to_string_lossy().to_string();
     // mpv lets go of the old file (only when the player still shows it - it may be closed or on another clip now)
     if showing(&src) {
@@ -961,12 +1077,13 @@ fn swap_in(a: &AppWindow, ff: PathBuf, tmp: PathBuf, src: PathBuf, thumbs: PathB
         let bin: &dyn Fn(&Path) -> Result<(), String> = &crate::library::recycle_file;
         let res = change_places(&tmp, &src, (old == Old::Bin).then_some(bin), std::time::Duration::from_millis(200));
         let mut px = None;
-        if res.is_ok() {
+        if res.is_ok() && kept != Kept::All {
             forget(&thumbs, &stem, &["edsound.json", "levels.json", "volume.json", "a0.m4a", "a1.m4a", "a2.m4a", "a3.m4a", "a4.m4a", "a5.m4a", "a6.m4a"]);
         }
-        if res.is_ok() && !same_times {
+        if res.is_ok() && kept == Kept::Nothing {
             // Echo's trim_clip(replace) drops these; the card picture + length are made again right away
             forget(&thumbs, &stem, &["strip.jpg", "strip2.jpg", "strip3.jpg", "scrub.jpg", "marks.json", "deaths.json", "keys.json", "thumbt"]);
+            // (how your camera stands there stays right as long as it is in the clip: made part of the picture, nothing reads it any more)
             let jpg = thumbs.join(format!("{stem}.jpg"));
             let _ = run_ff(&ff, &["-ss", "0.5"], &src, &["-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4"], &jpg);
             if let Some(d) = crate::pl_media::duration(&ff, &src) {
@@ -1059,7 +1176,7 @@ pub fn take_place(a: &AppWindow, p: &Rc<RefCell<Player>>, made: PathBuf, clip: P
         }
         let own = thumbs.join(format!("{}.jpg", made.file_stem().unwrap_or_default().to_string_lossy()));
         let (kept, dir, was) = (made.clone(), thumbs.clone(), clip.clone());
-        swap_in(a, ff, made, clip, thumbs, Old::Bin, false, move |a, res| match res {
+        swap_in(a, ff, made, clip, thumbs, Old::Bin, Kept::Nothing, move |a, res| match res {
             Ok(()) => {
                 drop(held);
                 let _ = std::fs::remove_file(crate::editor::project_path(&dir, &kept));

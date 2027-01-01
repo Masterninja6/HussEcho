@@ -1,0 +1,197 @@
+// Your camera in the open clip (pl_cam.rs): on the video you drag it, in this menu is the rest.
+import { T, MenuIn, Btn, SSwitch, Icon } from "theme.slint";
+import { Tr } from "i18n.slint";
+
+export global MyCam {
+    out property <string> ic: "M4 7.5h10.5a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1 -1.5 1.5H4a1.5 1.5 0 0 1 -1.5 -1.5V9A1.5 1.5 0 0 1 4 7.5z M16 11l5.5 -3v8L16 13z";
+    in-out property <bool> there;       // the clip has your camera
+    in-out property <bool> on;
+    in-out property <int> shape;        // 0 = as it is, 1 = round corners, 2 = circle
+    in-out property <int> border;       // 0 = none, 1 = thin, 2 = thick
+    in-out property <int> colour;       // of the border, as in the list below (-1 = another one)
+    in-out property <bool> cut;         // only you, without the room behind you
+    in-out property <bool> can-cut;     // that is made already
+    in-out property <float> cutting: -1; // it is being made: 0..1
+    // the mouse on the video, 0..1 of it. hover says what is under it: 0 = nothing, 1 = the camera, 2 and 3 = a corner of it
+    callback hover(float, float) -> int;
+    callback leave();
+    callback grab(float, float) -> bool;
+    callback drag(float, float);
+    callback drop();
+    // recording it, now (camkey.rs): the switches in the recording menu and on Settings > Hotkeys
+    in-out property <bool> can-record;
+    in-out property <bool> recording;
+    callback set(string, int);
+    callback act(string);
+}
+
+component Words inherits Text {
+    font-size: T.fs-s;
+    color: T.text;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+// one of a few: the picked one is lit
+component Pick inherits Rectangle {
+    in property <bool> on;
+    in property <string> text;
+    callback picked;
+    horizontal-stretch: 1;
+    height: 30px;
+    border-radius: T.r-s;
+    border-width: 1phx;
+    border-color: root.on ? T.accent : T.line;
+    background: root.on ? T.accent.with-alpha(0.22) : T.text.with-alpha(ta.has-hover ? 0.10 : 0.04);
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.picked(); } }
+    Text { width: 100%; height: 100%; text: root.text; font-size: T.fs-s; color: T.text; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
+}
+
+component CamMenu inherits MenuIn {
+    in property <bool> busy;
+    callback gone(); // a question or a progress box comes up: the menu makes room
+    width: 296px;
+    height: l.preferred-height;
+    background: T.panel;
+    border-radius: T.r-l;
+    border-width: 1phx;
+    border-color: T.line;
+    drop-shadow-blur: 40px;
+    drop-shadow-offset-y: 14px;
+    drop-shadow-color: #000000aa;
+    TouchArea { }
+    l := VerticalLayout {
+        padding: 14px;
+        spacing: 10px;
+        HorizontalLayout {
+            height: 22px;
+            Words { text: Tr.t("Show your camera"); font-weight: 600 + T.fw; horizontal-stretch: 1; }
+            SSwitch { on: MyCam.on; toggled(v) => { MyCam.set("on", v ? 1 : 0); } }
+        }
+        if MyCam.on: Text {
+            text: Tr.t("Drag it on the video to move it. Drag a corner to make it bigger or smaller.");
+            font-size: T.fs-xs;
+            color: T.muted;
+            wrap: word-wrap;
+        }
+        if MyCam.on && !(MyCam.cut && MyCam.can-cut): VerticalLayout {
+            spacing: 6px;
+            Words { text: Tr.t("Shape"); color: T.muted; }
+            HorizontalLayout {
+                spacing: 6px;
+                Pick { text: Tr.t("Square"); on: MyCam.shape == 0; picked => { MyCam.set("shape", 0); } }
+                Pick { text: Tr.t("Rounded"); on: MyCam.shape == 1; picked => { MyCam.set("shape", 1); } }
+                Pick { text: Tr.t("Circle"); on: MyCam.shape == 2; picked => { MyCam.set("shape", 2); } }
+            }
+            Words { text: Tr.t("Border"); color: T.muted; }
+            HorizontalLayout {
+                spacing: 6px;
+                Pick { text: Tr.t("None"); on: MyCam.border == 0; picked => { MyCam.set("border", 0); } }
+                Pick { text: Tr.t("Thin"); on: MyCam.border == 1; picked => { MyCam.set("border", 1); } }
+                Pick { text: Tr.t("Thick"); on: MyCam.border == 2; picked => { MyCam.set("border", 2); } }
+            }
+            if MyCam.border > 0: HorizontalLayout {
+                height: 26px;
+                spacing: 10px;
+                alignment: center;
+                // the same colours as in pl_cam.rs
+                for c[i] in [#ffffff, #000000, #a855f7, #3b82f6, #22c55e, #ef4444]: Rectangle {
+                    width: 26px;
+                    height: 26px;
+                    border-radius: 13px;
+                    border-width: MyCam.colour == i ? 2px : 1px;
+                    border-color: MyCam.colour == i ? T.text : T.text.with-alpha(dot.has-hover ? 0.5 : 0.25);
+                    Rectangle { x: 4px; y: 4px; width: 18px; height: 18px; border-radius: 9px; background: c; }
+                    dot := TouchArea { mouse-cursor: pointer; clicked => { MyCam.set("colour", i); } }
+                }
+            }
+        }
+        if MyCam.on: HorizontalLayout {
+            height: 22px;
+            Words { text: Tr.t(MyCam.cutting >= 0 ? "Removing the background…" : "Remove my background") + (MyCam.cutting >= 0 ? " " + round(MyCam.cutting * 100) + "%" : ""); horizontal-stretch: 1; }
+            SSwitch { on: MyCam.cut; dim: MyCam.cutting >= 0; toggled(v) => { if (MyCam.cutting < 0) { MyCam.set("cut", v ? 1 : 0); } } }
+        }
+        Rectangle { height: 1phx; background: T.line; }
+        if MyCam.on: Btn { small: true; width: 100%; text: Tr.t("New clips like this"); tip: Tr.t("Your camera starts in this place, size and shape from now on"); clicked => { MyCam.act("new"); } }
+        if MyCam.on: Btn { small: true; width: 100%; enabled: !root.busy; text: Tr.t("Save copy with the camera in it"); tip: Tr.t("For apps that only show a clip's first picture. This clip stays as it is."); clicked => { MyCam.act("save"); root.gone(); } }
+        Btn { small: true; width: 100%; danger: true; enabled: !root.busy; text: Tr.t("Remove from this clip"); clicked => { MyCam.act("remove"); root.gone(); } }
+    }
+}
+
+// in the player's bar, only for a clip that has your camera
+// where your camera goes in new clips: a screen with a place in each corner, a click picks it. `at` = "tl" … "br", else it stands at own-*
+export component CamSpot inherits Rectangle {
+    in property <string> at;
+    in property <float> own-x;
+    in property <float> own-y;
+    in property <float> own-w;
+    in property <float> own-h;
+    callback picked(string);
+    property <float> w: min(0.4, max(0.16, root.own-w));
+    property <float> h: min(0.4, max(0.2, root.own-h));
+    width: 184px;
+    height: 104px;
+    border-radius: T.r-s;
+    border-width: 1phx;
+    border-color: T.text.with-alpha(0.22);
+    background: T.text.with-alpha(0.05);
+    for c[i] in ["tl", "tr", "bl", "br"]: Rectangle {
+        property <bool> right: i == 1 || i == 3;
+        property <bool> low: i >= 2;
+        property <bool> on: root.at == c;
+        x: self.right ? root.width / 2 : 0px;
+        y: self.low ? root.height / 2 : 0px;
+        width: root.width / 2;
+        height: root.height / 2;
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            accessible-role: button;
+            accessible-label: Tr.t(i == 0 ? "Top left" : i == 1 ? "Top right" : i == 2 ? "Bottom left" : "Bottom right");
+            accessible-action-default => { root.picked(c); }
+            clicked => { root.picked(c); }
+        }
+        Rectangle {
+            x: parent.right ? parent.width - self.width - 5px : 5px;
+            y: parent.low ? parent.height - self.height - 5px : 5px;
+            width: root.width * root.w;
+            height: root.height * root.h;
+            border-radius: 4px;
+            border-width: 1phx;
+            border-color: parent.on ? T.accent : T.text.with-alpha(ta.has-hover ? 0.5 : 0.22);
+            background: parent.on ? T.accent : T.text.with-alpha(ta.has-hover ? 0.16 : 0.05);
+            animate background, border-color { duration: T.fade; enabled: T.motion && !T.rgb-live; }
+            if parent.on: Icon { x: (parent.width - 14px) / 2; y: (parent.height - 14px) / 2; width: 14px; height: 14px; commands: MyCam.ic; stroke: T.on-accent; }
+        }
+    }
+    // a place of your own
+    if root.at == "": Rectangle {
+        x: root.width * root.own-x;
+        y: root.height * root.own-y;
+        width: root.width * root.own-w;
+        height: root.height * root.own-h;
+        border-radius: 4px;
+        background: T.accent;
+        Icon { x: (parent.width - 14px) / 2; y: (parent.height - 14px) / 2; width: 14px; height: 14px; commands: MyCam.ic; stroke: T.on-accent; }
+    }
+}
+
+export component CamBtn inherits Rectangle {
+    in property <bool> busy;
+    width: b.width;
+    b := Btn {
+        y: 3px;
+        small: true;
+        active: MyCam.on;
+        icon: MyCam.ic;
+        tip: Tr.t("Your camera");
+        clicked => { pop.show(); }
+    }
+    pop := PopupWindow {
+        x: (root.width - self.width) / 2;
+        y: - self.height - 10px;
+        width: m.width;
+        height: m.height;
+        close-policy: close-on-click-outside;
+        m := CamMenu { busy: root.busy; gone => { pop.close(); } }
+    }
+}

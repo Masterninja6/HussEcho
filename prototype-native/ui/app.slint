@@ -27,6 +27,7 @@ import { PopupWin, PopNote } from "popup.slint";
 import { GoodbyeWin } from "goodbye.slint";
 export { GoodbyeWin } export { Snd, SndRow } from "tracks.slint"; // Trim > Sound (pl_tracks.rs)
 export { Mons, MonBox } from "mons.slint"; // the monitors of a clip (pl_mons.rs)
+export { MyCam } from "cam.slint"; // your camera in a clip (pl_cam.rs)
 import { Scr, ScreensMenu, MonSet, SetOpt, Rcd, StatusBtn } from "screens.slint"; export { Scr, MonSet, SetOpt, Rcd } // Game / Desktop and the monitors to record (screens.rs)
 export { PopupWin, PopNote } // in-game popup window (src/popup.rs)
 import { Ed, EdSeg, EdTxt, EdTick, EdAud, EdMenu, EditorView } from "editor.slint";
@@ -461,7 +462,7 @@ export component AppWindow inherits Window {
     in-out property <bool> names-off;
     callback set-names-off(bool);
     in-out property <bool> home-on: true;   // Settings > Appearance: the Home page is there
-    property <bool> slim: root.names-off && root.view != "settings" && !(Co.on && root.view == "home") && FEdit.rename == "" && !FEdit.new-on;
+    out property <bool> slim: root.names-off && root.view != "settings" && !(Co.on && root.view == "home") && FEdit.rename == "" && !FEdit.new-on;
     property <length> rail-w: root.slim ? 70px : 264px;
     animate rail-w { duration: 170ms; easing: ease-out; enabled: T.motion; }
     property <length> pw-norm: max(320px, min(root.width - (side-on ? 466px : 56px), (root.height - 330px) * 16 / 9));

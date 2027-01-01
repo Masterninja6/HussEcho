@@ -73,10 +73,12 @@ enum Step {
 
 /// What Copy puts on the clipboard is what the player shows and plays: with several monitors in the clip only the picked ones (the main
 /// one when none was picked: the others would go to a friend unseen), with the changed volumes. None = the clip as it is.
-fn as_seen(tracks: &[echo_core::recorder::mp4box::VideoTrack], pick: Option<crate::pl_mons::Pick>, sound: Option<crate::pl_tracks::Mix>) -> Option<(Option<crate::pl_mons::Pick>, Option<crate::pl_tracks::Mix>)> {
+/// Your camera comes along as it looks in the clip, made part of the picture; hidden it stays out.
+fn as_seen(clip: &Path, tracks: &[echo_core::recorder::mp4box::VideoTrack], pick: Option<crate::pl_mons::Pick>, sound: Option<crate::pl_tracks::Mix>) -> Option<(Option<crate::pl_mons::Pick>, Option<crate::pl_tracks::Mix>)> {
     let pick = pick.or_else(|| {
         let mons = crate::pl_mons::read(tracks);
-        (mons.len() > 1).then(|| crate::pl_mons::Pick { mons, on: vec![0] })
+        let cam = crate::pl_cam::split(tracks).1.map(|cam| crate::pl_cam::Put { look: crate::pl_cam::look_of(clip, &cam), pic: crate::pl_cam::size_of(&mons, &[0]), cam });
+        (!mons.is_empty()).then(|| crate::pl_mons::Pick { mons, on: vec![0], hid: cam.as_ref().is_some_and(|c| !c.look.on), cam: cam.filter(|c| c.look.on) })
     });
     (pick.is_some() || sound.is_some()).then_some((pick, sound))
 }
@@ -163,7 +165,7 @@ fn copy_view(a: &AppWindow, path: PathBuf, thumbs: PathBuf, key: &str, player: b
     }
     SIZING.with(|s| s.borrow_mut().insert(path.clone(), place.hold()));
     let (pb, stop) = (Arc::new(AtomicI32::new(0)), Arc::new(AtomicBool::new(false)));
-    let (w, key, pick, sound) = (a.as_weak(), key.to_string(), player.then(|| crate::pl_mons::wanted(&path)).flatten(), player.then(|| crate::pl_cuts::sound::wanted(&path)).flatten());
+    let (w, key, pick, sound) = (a.as_weak(), key.to_string(), player.then(|| crate::pl_mons::seen(&path)).flatten(), player.then(|| crate::pl_cuts::sound::wanted(&path)).flatten());
     let (p2, th, w2, pb2, stop2) = (path.clone(), thumbs.clone(), w.clone(), pb.clone(), stop.clone());
     crate::lib_net::bg(
         move || {
@@ -172,10 +174,10 @@ fn copy_view(a: &AppWindow, path: PathBuf, thumbs: PathBuf, key: &str, player: b
                 Ok(v) => v,
                 Err(e) => return Some(Err(e)),
             };
-            if pick.as_ref().is_some_and(|p| p.mons != crate::pl_mons::read(&tracks)) {
+            if pick.as_ref().is_some_and(|p| !p.fits(&tracks)) {
                 return Some(Err("The clip's video tracks changed. Reopen it and try again.".into()));
             }
-            let (pick, sound) = as_seen(&tracks, pick, sound)?;
+            let (pick, sound) = as_seen(&p2, &tracks, pick, sound)?;
             let last = std::cell::Cell::new(-1.0);
             let show = |t: f64| {
                 if t - last.get() < 0.02 {

@@ -20,7 +20,7 @@ mod uponce; // one upload of a clip at a time
 #[path = "statelock.rs"]
 mod statelock; // cloud.json / links.json: one change at a time
 #[path = "recorder/wholefile.rs"]
-mod wholefile; // lists saved through a whole new file, downloads that broke off not kept
+pub(crate) mod wholefile; // lists saved through a whole new file, downloads that broke off not kept
 use wholefile::{download, download_checked, write_patient};
 #[path = "recorder/cloudsilent.rs"] mod cloudsilent; // one of several clouds doesn't answer: its clips stay in the list
 #[path = "recorder/listfile.rs"] mod listfile; // cloud.json / links.json: one that can't be read isn't an empty one
@@ -582,7 +582,9 @@ fn hidden(program: &str) -> Command {
     c
 }
 
-fn ffmpeg() -> Command {
+#[cfg(windows)]
+pub(crate) fn ffprobe() -> Command { hidden("ffprobe") }
+pub(crate) fn ffmpeg() -> Command {
     // -nostdin: no keyboard controls ("q" to stop...) - ffmpeg never touches a terminal it was started from
     let mut c = hidden("ffmpeg");
     c.arg("-nostdin");
