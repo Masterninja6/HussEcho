@@ -10,11 +10,13 @@ use std::sync::Mutex;
 
 /// the switch (Settings: "Show keys on clips"); off = nothing below is reached and the list is empty
 pub static ON: AtomicBool = AtomicBool::new(false);
+/// a piece of video is closed about this long after its last picture (seconds; measured on 1 Jan 2027)
+pub const BEHIND: f64 = 0.15;
 /// a game is in front: the app's game check sets it (every 3 s); on Windows each press also compares the window
 pub static FRONT: AtomicBool = AtomicBool::new(false);
 
 /// the keys that can be noted, by their id (index)
-pub const NAMES: [&str; 21] = ["W", "A", "S", "D", "Space", "Shift", "Ctrl", "Q", "E", "R", "F", "1", "2", "3", "4", "5", "LMB", "RMB", "MMB", "M4", "M5"];
+pub const NAMES: [&str; 28] = ["W", "A", "S", "D", "Space", "Shift", "Ctrl", "Q", "E", "R", "F", "1", "2", "3", "4", "5", "LMB", "RMB", "MMB", "M4", "M5", "Tab", "Alt", "G", "C", "V", "X", "Z"];
 
 /// what a key press means here
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -45,6 +47,7 @@ pub fn linux_kind(code: u16, game: &str) -> Kind {
         17 => "W", 30 => "A", 31 => "S", 32 => "D", 57 => "Space", 42 | 54 => "Shift", 29 | 97 => "Ctrl",
         16 => "Q", 18 => "E", 19 => "R", 33 => "F", 2 => "1", 3 => "2", 4 => "3", 5 => "4", 6 => "5",
         272 => "LMB", 273 => "RMB", 274 => "MMB", 275 => "M4", 276 => "M5",
+        15 => "Tab", 56 | 100 => "Alt", 34 => "G", 46 => "C", 47 => "V", 45 => "X", 44 => "Z",
         28 | 96 => "Enter", 1 => "Esc", 20 => "T", 21 => "Y", 22 => "U", 53 => "/",
         _ => return Kind::Other,
     };
@@ -57,6 +60,7 @@ pub fn win_kind(vk: usize, game: &str) -> Kind {
         0x57 => "W", 0x41 => "A", 0x53 => "S", 0x44 => "D", 0x20 => "Space", 0x10 | 0xA0 | 0xA1 => "Shift", 0x11 | 0xA2 | 0xA3 => "Ctrl",
         0x51 => "Q", 0x45 => "E", 0x52 => "R", 0x46 => "F", 0x31 => "1", 0x32 => "2", 0x33 => "3", 0x34 => "4", 0x35 => "5",
         0x01 => "LMB", 0x02 => "RMB", 0x04 => "MMB", 0x05 => "M4", 0x06 => "M5",
+        0x09 => "Tab", 0x12 | 0xA4 | 0xA5 => "Alt", 0x47 => "G", 0x43 => "C", 0x56 => "V", 0x58 => "X", 0x5A => "Z",
         0x0D => "Enter", 0x1B => "Esc", 0x54 => "T", 0x59 => "Y", 0x55 => "U", 0xBF => "/",
         _ => return Kind::Other,
     };
@@ -146,12 +150,25 @@ fn now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
 }
 
+/// a long recording runs since then (unix seconds): its notes are all kept, however long it gets. None = it's saved, or given up
+static SESSION: Mutex<Option<f64>> = Mutex::new(None);
+pub fn session(since: Option<f64>) {
+    if let Ok(mut s) = SESSION.lock() { *s = since; }
+}
+/// how long a note made at `t` is kept
+fn keep_for(t: f64, buffer: f64, session: Option<f64>) -> f64 { session.map_or(buffer, |s| buffer.max(t - s + 5.0)) }
+
+/// the notes from `start` on with their own times (unix seconds), for a long recording, which may have holes
+pub fn since(start: f64) -> Vec<(f64, u8, bool)> {
+    TRAIL.lock().ok().and_then(|t| t.as_ref().map(|t| t.within(start, f64::MAX))).unwrap_or_default().into_iter().map(|e| (e.0 + start, e.1, e.2)).collect()
+}
+
 /// a key from the hotkey code; does nothing at all while switched off
 pub fn note(k: impl FnOnce(&str) -> Kind, down: bool, hot: bool) {
     if !ON.load(Ordering::Relaxed) { return; }
     let kind = k(&GAME.lock().map(|g| g.clone()).unwrap_or_default());
     if kind == Kind::Other { return; }
-    let keep = KEEP.lock().map_or(330.0, |k| *k);
+    let keep = keep_for(now(), KEEP.lock().map_or(330.0, |k| *k), SESSION.lock().ok().and_then(|s| *s));
     let front = FRONT.load(Ordering::Relaxed);
     #[cfg(windows)]
     let front = front && crate::winutil::foreground_hwnd() == HWND.load(Ordering::Relaxed);
@@ -170,6 +187,13 @@ pub fn set_front(game: Option<&str>) {
     }
 }
 
+/// Windows: another window is in front for now, the game's own is still there. Every key is let go; the game stays known,
+/// so the first press back in it is noted without waiting for the next game check (each press compares the window)
+#[cfg(windows)]
+pub fn away() {
+    if let Ok(mut t) = TRAIL.lock() { if let Some(t) = t.as_mut() { t.feed(now(), Kind::Other, false, false, false, 0.0); } }
+}
+
 /// switched on or off; off empties the list
 pub fn set_on(on: bool) {
     ON.store(on, Ordering::Relaxed);
@@ -181,6 +205,11 @@ pub fn set_on(on: bool) {
 pub fn write(clip: &str, thumbs: &std::path::Path, start: f64, end: f64) {
     if !ON.load(Ordering::Relaxed) { return; }
     let ev = TRAIL.lock().ok().and_then(|t| t.as_ref().map(|t| t.within(start, end))).unwrap_or_default();
+    put(clip, thumbs, &ev);
+}
+
+/// these notes (seconds into the clip) next to it
+pub fn put(clip: &str, thumbs: &std::path::Path, ev: &[(f64, u8, bool)]) {
     if ev.is_empty() { return; }
     let Some(stem) = std::path::Path::new(clip).file_stem() else { return };
     let rows: Vec<serde_json::Value> = ev.iter().map(|e| serde_json::json!([e.0, NAMES[e.1 as usize], e.2 as u8])).collect();
@@ -192,6 +221,21 @@ pub fn write(clip: &str, thumbs: &std::path::Path, start: f64, end: f64) {
 mod tests {
     use super::*;
     const W: Kind = Kind::Key(0);
+    #[test]
+    fn a_long_recordings_notes_all_stay() {
+        assert_eq!(keep_for(1000.0, 330.0, None), 330.0);
+        assert_eq!(keep_for(1000.0, 330.0, Some(900.0)), 330.0, "the buffer is longer");
+        let mut t = Trail::default();
+        for i in 0..1000 {
+            let at = 1000.0 + i as f64 * 10.0;
+            let keep = keep_for(at, 330.0, Some(1000.0));
+            t.feed(at, W, true, true, false, keep);
+            t.feed(at + 1.0, W, false, true, false, keep);
+        }
+        assert_eq!(t.ev.len(), 2000);
+        t.feed(20_000.0, W, true, true, false, keep_for(20_000.0, 330.0, None));
+        assert_eq!(t.ev.len(), 1, "once it's saved only the buffer's are kept");
+    }
     #[test]
     fn only_listed_keys_with_a_game_in_front_and_no_repeats() {
         let mut t = Trail::default();

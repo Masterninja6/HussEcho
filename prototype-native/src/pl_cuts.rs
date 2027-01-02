@@ -92,6 +92,7 @@ pub fn cuts_secs(pl: &Play, d: f64) -> Vec<(f64, f64)> {
 /// trim, so the editor's own playback isn't held inside it.
 pub fn take_for_editor(a: &AppWindow, p: &Rc<RefCell<Player>>) -> Option<Carry> {
     crate::pl_mons::alone(a);
+    crate::pl_keys::alone(a);
     sound::reset(a); // the editor has its own rows for the sounds, and plays them the same way
     let pl = a.global::<Play>();
     let pb = p.borrow();

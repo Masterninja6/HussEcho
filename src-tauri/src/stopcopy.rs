@@ -17,6 +17,17 @@ pub fn with<T>(flag: &Arc<AtomicBool>, work: impl FnOnce() -> T) -> T {
     r
 }
 
+/// what the work on this thread listens to, for a thread that helps it
+pub fn flag() -> Option<Arc<AtomicBool>> {
+    FLAG.with(|f| f.borrow().clone())
+}
+pub fn with_some<T>(flag: &Option<Arc<AtomicBool>>, work: impl FnOnce() -> T) -> T {
+    match flag {
+        Some(f) => with(f, work),
+        None => work(),
+    }
+}
+
 /// was the copy this thread works on cancelled?
 pub fn now() -> bool {
     FLAG.with(|f| f.borrow().as_ref().is_some_and(|f| f.load(Relaxed)))

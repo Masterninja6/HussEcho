@@ -63,7 +63,7 @@ fn view_input(pick: Option<&crate::pl_mons::Pick>, a: f64, b: f64) -> String {
 
 #[test]
 fn a_still_uses_the_chosen_video() {
-    let pick = crate::pl_mons::Pick { mons: vec![], on: vec![2], cam: None, hid: false };
+    let pick = crate::pl_mons::Pick { mons: vec![], on: vec![2], cam: None, hid: false, keys: None };
     assert_eq!(view_input(None, 0.0, 9.0), "[0:v:0]");
     assert_eq!(view_input(Some(&pick), 0.0, 9.0), "[0:v:2]");
 }
@@ -182,10 +182,17 @@ pub fn copy_starts_early(s0: f64, key: Option<f64>) -> bool {
 
 /// Save copy / Save of the player: the part, the sounds and the monitors of `cut` from `src` into `out`; `tick` gets 0..1
 pub fn make(ff: &Path, src: &Path, out: &Path, cut: &Trim, tick: &dyn Fn(f64)) -> Result<(), String> {
+    if let Some(want) = cut.fast().filter(|_| joins(out)) {
+        match crate::trim_fast::make(ff, src, out, &want, tick) {
+            Ok(()) => return Ok(()),
+            Err(e) if echo_core::recorder::stopcopy::now() => return Err(e),
+            Err(e) => crate::lib_net::log_line(&format!("trim: with ffmpeg, step by step - {e}")),
+        }
+    }
     let plain = |from: &Path, at: f64, dur: f64, whole: bool, tick: &dyn Fn(f64)| {
         let (s0, s1) = ((cut.s0 - at).max(0.0), cut.s1 - at);
         let keep: Vec<(f64, f64)> = cut.keep.iter().map(|k| ((k.0 - at).max(0.0), k.1 - at)).collect();
-        crate::pl_tracks::save(ff, from, whole, cut.sound.as_ref(), out, &|to| encode_trim(ff, from, s0, s1, &keep, cut.has_cuts(), dur, to, tick), s1 - s0, tick)
+        crate::pl_tracks::save(ff, from, whole, cut.sound.as_ref(), out, &|to| trim_steps(ff, from, s0, s1, &keep, cut.has_cuts(), dur, to, tick), s1 - s0, tick)
     };
     if let Some(n) = cut.no_cam { return without_cam(ff, src, n, out, &|t| tick((t / cut.dur.max(0.1)).min(1.0))) }
     let Some(pick) = &cut.pick else { return plain(src, 0.0, cut.dur, cut.whole(), tick) };
@@ -276,9 +283,21 @@ fn stream_offset(ff: &Path, src: &Path, i: usize) -> Result<f64, String> {
     Ok((time(&data["streams"][0])? - time(&data["format"])?).max(0.0))
 }
 
-/// [s0, s1] of src into out, with the picture of every monitor it has (extramon.rs): each is trimmed by itself, like a clip with
-/// one picture, then they are put together again under their names.
+/// [s0, s1] of src into out, with every picture and sound it has: in one go (trim_fast.rs), or step by step when that can't
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 pub fn encode_trim(ff: &Path, src: &Path, s0: f64, s1: f64, keep: &[(f64, f64)], has_cuts: bool, dur: f64, out: &Path, tick: &dyn Fn(f64)) -> Result<(), String> {
+    let want = crate::trim_fast::Want { keep, whole: false, pics: crate::trim_fast::Pics::All, mix: None };
+    if joins(out) && crate::trim_fast::make(ff, src, out, &want, tick).inspect_err(|e| eprintln!("step by step: {e}")).is_ok() {
+        return Ok(());
+    }
+    trim_steps(ff, src, s0, s1, keep, has_cuts, dur, out, tick)
+}
+
+/// ... with the picture of every monitor it has (extramon.rs): each is trimmed by itself, like a clip with one picture, then they are put
+/// together again under their names.
+#[allow(clippy::too_many_arguments)]
+pub fn trim_steps(ff: &Path, src: &Path, s0: f64, s1: f64, keep: &[(f64, f64)], has_cuts: bool, dur: f64, out: &Path, tick: &dyn Fn(f64)) -> Result<(), String> {
     let mut mons = crate::pl_mons::inspect(ff, src)?;
     // (the camera's pictures are the last ones, so the others keep their numbers; it and its cut-out go together)
     mons.retain(|t| stays(t, keep));
@@ -531,7 +550,7 @@ pub fn act(a: &AppWindow, p: &Rc<RefCell<Player>>, clip: &Path, thumbs: &Path, w
     }
     let view = {
         let (a, b) = if what == "gif" { (s0, s1.min(s0 + 30.0)) } else { (pos, pos) };
-        view_input(crate::pl_mons::seen(&src).as_ref(), a, b)
+        view_input(crate::pl_keys::seen(&src, crate::pl_mons::seen(&src)).as_ref(), a, b)
     };
     match what {
         // P: the frame as a PNG in <clips>/Screenshots, also on the clipboard (Echo's frame_png command)
@@ -731,6 +750,16 @@ impl Trim {
     pub fn whole(&self) -> bool {
         !self.has_cuts() && self.s0 < 0.05 && self.s1 > self.dur - 0.05
     }
+    /// what trim_fast.rs does of it; None = the picture has to be made anew (several monitors in one, your camera or keys in it)
+    pub fn fast(&self) -> Option<crate::trim_fast::Want<'_>> {
+        use crate::trim_fast::Pics;
+        let pics = match (self.no_cam, &self.pick) {
+            (Some(n), _) => Pics::First(n),
+            (_, None) => Pics::All,
+            (_, Some(p)) => Pics::Only(p.one().filter(|_| p.copies(self.s0, self.s1))?),
+        };
+        Some(crate::trim_fast::Want { keep: &self.keep, whole: self.no_cam.is_some() || self.whole(), pics, mix: self.sound.as_ref() })
+    }
     /// the text on the progress box
     pub fn doing(&self) -> &'static str {
         if self.has_cuts() || self.pick.as_ref().is_some_and(|p| !p.copies(self.s0, self.s1)) { "Saving (making the video anew)…" } else { "Saving…" }
@@ -809,9 +838,12 @@ fn covers(packets: &str, keep: &[(f64, f64)]) -> bool {
         (t.is_finite() && d.is_finite() && d > 0.0).then_some((t, t + d))
     }).collect();
     spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    covered(&spans, keep)
+}
+fn covered(spans: &[(f64, f64)], keep: &[(f64, f64)]) -> bool {
     keep.iter().all(|&(a, b)| {
         let mut end = a;
-        for &(t, until) in &spans {
+        for &(t, until) in spans {
             if t > end + 0.05 { break; }
             if until > end && t < b { end = until; }
             if end > a && end >= b - 0.05 { return true; }
@@ -821,6 +853,15 @@ fn covers(packets: &str, keep: &[(f64, f64)]) -> bool {
 }
 
 fn check_picture(ff: &Path, clip: &Path, i: usize, keep: &[(f64, f64)]) -> Result<(), String> {
+    // the clip's own index says it at once
+    if let Ok(m) = echo_core::recorder::mp4cut::read(clip) {
+        let zero = m.zero();
+        if let Some(t) = m.tracks.iter().filter(|t| t.video).nth(i) {
+            let mut spans: Vec<(f64, f64)> = t.samples.iter().map(|s| (t.secs(s.pts) - zero, t.secs(s.pts + s.dur as i64) - zero)).collect();
+            spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+            if covered(&spans, keep) { return Ok(()); }
+        }
+    }
     let out = crate::edrender::hidden_cmd(&crate::edrender::ffprobe(ff))
         .args(["-v", "error", "-select_streams", &format!("v:{i}"), "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0"])
         .arg(clip).output().map_err(|e| e.to_string())?;
@@ -877,14 +918,22 @@ fn replace(a: &AppWindow, p: &Rc<RefCell<Player>>, ff: PathBuf, clip: Place, thu
     let held = (echo_core::recorder::hold_clip(&src), clip.hold());
     std::thread::spawn(move || {
         let tick = bar_ticker(pb);
+        let mut ready = None;
         let r = crate::pl_mons::inspect(&ff, &src).and_then(|before| {
+            // its new card picture is in the clip already: it's taken out while the part is copied
+            let ahead = card_moment(&cut).filter(|_| kept == Kept::Nothing).map(|(v, at)| {
+                let (ff, src, to) = (ff.clone(), src.clone(), tmp.with_extension("card.jpg"));
+                std::thread::spawn(move || Cards::make(&ff, &src, v, at, &to))
+            });
             if cut.pick.as_ref().is_some_and(|p| !p.fits(&before)) || cut.no_cam.is_some_and(|n| before.iter().position(|t| crate::pl_cam::is_cam(&t.name)) != Some(n)) {
                 return Err("The video tracks changed. Reopen this clip.".into());
             }
             if let Some(pick) = &cut.pick {
                 for &i in &pick.on { check_picture(&ff, &src, i, &cut.keep)?; }
             }
-            make(&ff, &src, &tmp, &cut, &tick)?;
+            let made = make(&ff, &src, &tmp, &cut, &tick);
+            ready = ahead.and_then(|t| t.join().ok()).flatten();
+            made?;
             if cut.pick.is_some() {
                 let len = cut.keep.iter().map(|(a, b)| b - a).sum();
                 check_picture(&ff, &tmp, 0, &[(0.0, len)])?;
@@ -904,7 +953,9 @@ fn replace(a: &AppWindow, p: &Rc<RefCell<Player>>, ff: PathBuf, clip: Place, thu
                 toast(&a, format!("Couldn't save: {e}"));
                 return;
             }
-            swap_in(&a, ff, tmp, src, thumbs, Old::Over, kept, move |a, res| {
+            // its keys belong to the parts that stay (the ones made part of the picture are in it already)
+            let keys = if cut.pick.as_ref().is_some_and(|p| p.keys.is_some()) { vec![] } else { crate::pl_keys::cut_notes(&crate::keys::read(&src, &thumbs), &cut.keep) };
+            swap_in(&a, ff, tmp, src, thumbs, Old::Over, kept, keys, ready, move |a, res| {
                 drop(held);
                 prog_done(pb, 300);
                 a.global::<Play>().set_busy(false);
@@ -969,7 +1020,7 @@ fn cut_cam(a: &AppWindow, p: &Rc<RefCell<Player>>, ff: PathBuf, clip: Place, thu
                 let _ = std::fs::remove_file(&tmp);
                 return done(&a, Err(e));
             }
-            swap_in(&a, ff, tmp, src, thumbs, Old::Over, Kept::All, done);
+            swap_in(&a, ff, tmp, src, thumbs, Old::Over, Kept::All, vec![], None, done);
         });
     });
 }
@@ -982,6 +1033,55 @@ pub enum Kept {
     Times,
     /// its sound too: only your camera changed
     All,
+}
+
+/// While a clip is looked at: as soon as its ends, cuts or volumes rest for a moment, what Save needs of ffmpeg is made in the background
+/// (trim_fast.rs), and the clip is read once so that Windows has it at hand. Save then copies only.
+pub fn wire_warm(a: &AppWindow, p: Rc<RefCell<Player>>) {
+    use std::sync::{atomic::{AtomicU64, Ordering::SeqCst}, Mutex};
+    static WISH: AtomicU64 = AtomicU64::new(0);
+    static ONE: Mutex<()> = Mutex::new(());
+    let w = a.as_weak();
+    let (seen, done) = (RefCell::new(String::new()), RefCell::new(String::new()));
+    let t = slint::Timer::default();
+    t.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(100), move || {
+        let Some(a) = w.upgrade() else { return };
+        let pl = a.global::<Play>();
+        if !a.get_player_open() {
+            if !done.borrow().is_empty() {
+                done.borrow_mut().clear();
+                WISH.fetch_add(1, SeqCst);
+                crate::trim_fast::forget();
+            }
+            return;
+        }
+        let Some((src, dur)) = (|| {
+            let p = p.borrow();
+            let src = p.clip.and_then(|i| crate::LIB.with(|l| l.borrow().as_ref().map(|l| l.clip(i).path.clone())))?;
+            Some((src, p.duration))
+        })() else { return };
+        let sound = crate::pl_cuts::sound::wanted(&src);
+        if dur <= 0.0 || pl.get_busy() || (!pl.get_trimming() && sound.is_none()) { return }
+        let (s0, s1) = if pl.get_trimming() { (pl.get_t0() as f64 * dur, pl.get_t1() as f64 * dur) } else { (0.0, dur) };
+        let mut cut = Trim::of(s0, s1, dur, |d| crate::pl_cuts::cuts_secs(&pl, d));
+        (cut.sound, cut.pick) = (sound, crate::pl_mons::wanted(&src));
+        if s1 - s0 < 0.3 || cut.keep.is_empty() || !joins(&src) { return }
+        let Some(now) = cut.fast().map(|f| format!("{} {:?} {} {:?} {:?}", src.display(), f.keep, f.whole, f.pics, f.mix)) else { return };
+        if seen.replace(now.clone()) != now || *done.borrow() == now { return }
+        done.replace(now);
+        let Some(ff) = crate::sheets::ffmpeg() else { return };
+        let wish = WISH.fetch_add(1, SeqCst) + 1;
+        std::thread::spawn(move || {
+            // one after the other, and only the last wish counts
+            let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+            if WISH.load(SeqCst) != wish || !src.is_file() { return }
+            if let Some(want) = cut.fast() {
+                if let Err(e) = crate::trim_fast::warm(&ff, &src, &want) { crate::lib_net::log_line(&format!("trim: nothing made ahead - {e}")); }
+            }
+            crate::trim_fast::at_hand(&src, &|| WISH.load(SeqCst) == wish);
+        });
+    });
+    std::mem::forget(t);
 }
 
 /// what happens to the file whose place is taken
@@ -1015,15 +1115,16 @@ fn is_edit_of(project: &str, clip: &Path) -> bool {
 
 type ToBin<'a> = &'a dyn Fn(&Path) -> Result<(), String>;
 /// `tmp` becomes `src`. On an error `src` is where it was, except when only the very last step failed after `bin` (then it's in the bin).
-/// Windows: a file can stay locked a moment after mpv closes it (os error 32), so each step is tried for about 4 s.
+/// Windows: a file can stay locked a moment after mpv closes it (os error 32), so each step is tried for about 4 s. Mostly it's a few
+/// thousandths, so the first waits are short (it was 200 ms each time until 1 Jan 2027).
 fn change_places(tmp: &Path, src: &Path, bin: Option<ToBin>, pause: std::time::Duration) -> Result<(), String> {
     let patient = |step: &dyn Fn() -> Result<(), String>| {
         let mut res = step();
-        for _ in 0..19 {
+        for n in 0..25 {
             if res.is_ok() || !tmp.is_file() {
                 break;
             }
-            std::thread::sleep(pause);
+            std::thread::sleep(pause.min(std::time::Duration::from_millis(5 << n.min(8))));
             res = step();
         }
         res
@@ -1066,7 +1167,7 @@ fn patient_back(from: &Path, to: &Path, pause: std::time::Duration) -> Result<()
 /// The finished file `tmp` takes the place of the clip `src`: Echo's caches for the old one go, its card is loaded again, a copy in the
 /// cloud follows, and the player opens it like a fresh clip. When it can't, `src` stays as it was (`Old::Bin`: `tmp` stays too).
 #[allow(clippy::too_many_arguments)]
-fn swap_in(a: &AppWindow, ff: PathBuf, tmp: PathBuf, src: PathBuf, thumbs: PathBuf, old: Old, kept: Kept, done: impl FnOnce(&AppWindow, Result<(), String>) + Send + 'static) {
+fn swap_in(a: &AppWindow, ff: PathBuf, tmp: PathBuf, src: PathBuf, thumbs: PathBuf, old: Old, kept: Kept, keys: Vec<crate::keys::Ev>, cards: Option<Cards>, done: impl FnOnce(&AppWindow, Result<(), String>) + Send + 'static) {
     let stem = src.file_stem().unwrap_or_default().to_string_lossy().to_string();
     // mpv lets go of the old file (only when the player still shows it - it may be closed or on another clip now)
     if showing(&src) {
@@ -1075,6 +1176,8 @@ fn swap_in(a: &AppWindow, ff: PathBuf, tmp: PathBuf, src: PathBuf, thumbs: PathB
     let w2 = a.as_weak();
     std::thread::spawn(move || {
         let bin: &dyn Fn(&Path) -> Result<(), String> = &crate::library::recycle_file;
+        // the old file stays until the new one is on the drive for sure (the PC may lose power with it only half written)
+        let before = (old == Old::Over).then(|| Before::keep(&src, &tmp, &thumbs)).flatten();
         let res = change_places(&tmp, &src, (old == Old::Bin).then_some(bin), std::time::Duration::from_millis(200));
         let mut px = None;
         if res.is_ok() && kept != Kept::All {
@@ -1083,17 +1186,22 @@ fn swap_in(a: &AppWindow, ff: PathBuf, tmp: PathBuf, src: PathBuf, thumbs: PathB
         if res.is_ok() && kept == Kept::Nothing {
             // Echo's trim_clip(replace) drops these; the card picture + length are made again right away
             forget(&thumbs, &stem, &["strip.jpg", "strip2.jpg", "strip3.jpg", "scrub.jpg", "marks.json", "deaths.json", "keys.json", "thumbt"]);
+            if !keys.is_empty() { crate::keys::save(&src, &thumbs, &keys); }
             // (how your camera stands there stays right as long as it is in the clip: made part of the picture, nothing reads it any more)
-            let jpg = thumbs.join(format!("{stem}.jpg"));
-            let _ = run_ff(&ff, &["-ss", "0.5"], &src, &["-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4"], &jpg);
             if let Some(d) = crate::pl_media::duration(&ff, &src) {
                 let _ = std::fs::write(thumbs.join(format!("{stem}.dur")), format!("{d:.3}"));
             }
-            let hi = crate::library::card_hi_path(&jpg);
-            let _ = std::fs::remove_file(&hi);
-            let hi_ok = crate::library::make_card_hi(&src, &jpg, &hi);
-            px = crate::library::decode(if hi_ok { &hi } else { &jpg });
         }
+        let jpg = thumbs.join(format!("{stem}.jpg"));
+        let wants_card = res.is_ok() && kept == Kept::Nothing;
+        if let Some(c) = cards {
+            if wants_card { px = c.put(&jpg); } else { c.gone(); }
+        }
+        let later = (wants_card && px.is_none()).then(|| (a_card(w2.clone(), src.clone()), ff, src.clone(), jpg));
+        if res.is_err() {
+            if let Some(b) = &before { b.gone(); }
+        }
+        let good = before.filter(|_| res.is_ok());
         if res.is_err() && old == Old::Over {
             let _ = std::fs::remove_file(&tmp);
         }
@@ -1136,7 +1244,103 @@ fn swap_in(a: &AppWindow, ff: PathBuf, tmp: PathBuf, src: PathBuf, thumbs: PathB
             }
             done(&a, res);
         });
+        // the clip is open again: the rest has time
+        if let Some((show, ff, src, jpg)) = later {
+            if let Some(px) = Cards::make(&ff, &src, 0, 0.5, &jpg.with_extension("card.jpg")).and_then(|c| c.put(&jpg)) { show(px); }
+        }
+        if let Some(b) = good { b.settle(); }
     });
+}
+
+/// shows a clip's new card picture once it's made
+fn a_card(w: slint::Weak<AppWindow>, src: PathBuf) -> impl FnOnce(slint::SharedPixelBuffer<slint::Rgb8Pixel>) + Send {
+    move |px| {
+        let _ = w.upgrade_in_event_loop(move |_| {
+            if let Some(l) = crate::LIB.with(|l| l.borrow().clone()) {
+                if let Some(idx) = l.index_of_path(&src) { l.thumb_ready(idx, slint::Image::from_rgb8(px)); }
+            }
+        });
+    }
+}
+
+/// A clip's two card pictures (480 and 720 wide), made in one go, under names of their own until they're wanted
+pub struct Cards(PathBuf, PathBuf);
+impl Cards {
+    /// picture `v` of the clip at second `at`
+    pub fn make(ff: &Path, clip: &Path, v: usize, at: f64, to: &Path) -> Option<Cards> {
+        let hi = to.with_extension("hi.jpg");
+        let (graph, hi_text) = (format!("[0:v:{v}]split[a][b];[a]scale=480:-2[x];[b]scale=720:-2:flags=lanczos[y]"), hi.to_string_lossy().into_owned());
+        let r = run_ff(ff, &["-ss", &format!("{at:.3}")], clip, &["-filter_complex", &graph, "-map", "[y]", "-frames:v", "1", "-update", "1", "-q:v", "3", &hi_text, "-map", "[x]", "-frames:v", "1", "-update", "1", "-q:v", "4"], to);
+        let c = Cards(to.into(), hi);
+        if r.is_ok() && c.1.exists() { Some(c) } else { c.gone(); None }
+    }
+    /// they become the card of the clip whose small picture is `jpg`; the big one comes back to be shown
+    pub fn put(self, jpg: &Path) -> Option<slint::SharedPixelBuffer<slint::Rgb8Pixel>> {
+        let hi = crate::library::card_hi_path(jpg);
+        // (in this order: a big one older than the small one counts as out of date)
+        let ok = std::fs::rename(&self.0, jpg).is_ok();
+        let now = std::time::SystemTime::now();
+        for f in [&self.1] { let _ = std::fs::File::options().write(true).open(f).and_then(|f| f.set_modified(now)); }
+        let hi_ok = std::fs::rename(&self.1, &hi).is_ok();
+        self.gone();
+        if ok { crate::library::decode(if hi_ok { &hi } else { jpg }) } else { None }
+    }
+    pub fn gone(&self) {
+        for f in [&self.0, &self.1] { let _ = std::fs::remove_file(f); }
+    }
+}
+/// where in the clip the moment is that the new one's card shows (half a second in): (which picture, second). None = its picture is made anew
+pub fn card_moment(cut: &Trim) -> Option<(usize, f64)> {
+    let v = match cut.fast()?.pics { crate::trim_fast::Pics::Only(i) => i, _ => 0 };
+    let mut t = 0.5f64.min(cut.keep.iter().map(|k| k.1 - k.0).sum::<f64>() / 2.0);
+    for &(a, b) in &cut.keep {
+        if t < b - a { return Some((v, a + t)); }
+        t -= b - a;
+    }
+    None
+}
+
+/// The file a Save wrote over, under a second name in .thumbs until the new one is on the drive. Costs nothing: it's the same bytes.
+struct Before { clip: PathBuf, old: PathBuf, note: PathBuf }
+impl Before {
+    fn keep(clip: &Path, new: &Path, thumbs: &Path) -> Option<Before> {
+        echo_core::recorder::mp4cut::read(new).ok()?; // (`mend` has to be able to tell whether it's whole)
+        let name = clip.file_name()?.to_string_lossy().into_owned();
+        let b = Before { clip: clip.into(), old: thumbs.join(format!("{name}.before")), note: thumbs.join(format!("{name}.before.json")) };
+        if b.old.exists() { return None; } // one from a crash still waits to be looked at
+        std::fs::write(&b.note, serde_json::json!({ "clip": clip }).to_string()).ok()?;
+        // (a drive without second names: as before)
+        if std::fs::hard_link(clip, &b.old).is_err() { b.gone(); return None; }
+        Some(b)
+    }
+    fn gone(&self) {
+        let _ = std::fs::remove_file(&self.old);
+        let _ = std::fs::remove_file(&self.note);
+    }
+    /// the new file is written out to the drive, then the old one goes. Not possible now = the next start looks at it (`mend`)
+    fn settle(self) {
+        for _ in 0..20 {
+            if std::fs::File::options().write(true).open(&self.clip).and_then(|f| f.sync_all()).is_ok() { return self.gone(); }
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+    }
+}
+/// At the start: a Save that the PC didn't survive. The new file is whole = the old one goes; else the old one takes its place again.
+pub fn mend(thumbs: &Path) {
+    for note in std::fs::read_dir(thumbs).into_iter().flatten().flatten().map(|f| f.path()).filter(|p| p.to_string_lossy().ends_with(".before.json")) {
+        let old = note.with_extension("");
+        let clip = std::fs::read_to_string(&note).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).and_then(|v| v["clip"].as_str().map(PathBuf::from));
+        let (Some(clip), true) = (clip, old.is_file()) else {
+            if !old.exists() { let _ = std::fs::remove_file(&note); }
+            continue;
+        };
+        if echo_core::recorder::mp4cut::intact(&clip).is_err() {
+            crate::lib_net::log_line(&format!("trim: {} wasn't whole after a crash, the clip from before is back", clip.display()));
+            if std::fs::rename(&old, &clip).is_err() { continue; }
+        }
+        let _ = std::fs::remove_file(&old);
+        let _ = std::fs::remove_file(&note);
+    }
 }
 
 /// Export > Replace the original, in the editor: the question before it
@@ -1176,7 +1380,7 @@ pub fn take_place(a: &AppWindow, p: &Rc<RefCell<Player>>, made: PathBuf, clip: P
         }
         let own = thumbs.join(format!("{}.jpg", made.file_stem().unwrap_or_default().to_string_lossy()));
         let (kept, dir, was) = (made.clone(), thumbs.clone(), clip.clone());
-        swap_in(a, ff, made, clip, thumbs, Old::Bin, Kept::Nothing, move |a, res| match res {
+        swap_in(a, ff, made, clip, thumbs, Old::Bin, Kept::Nothing, vec![], None, move |a, res| match res {
             Ok(()) => {
                 drop(held);
                 let _ = std::fs::remove_file(crate::editor::project_path(&dir, &kept));
@@ -1323,31 +1527,11 @@ pub fn start_clock(app: &AppWindow, player: Rc<RefCell<Player>>, ds: Rc<crate::p
                     pl.set_line(f);
                 }
                 // keys on clips follow the line
-                if let Some(t) = m.val_f64("time-pos") { keys_frame(&a, t); }
+                if let Some(t) = m.val_f64("time-pos") { crate::pl_keys::tick(m, t, false); }
             }
         }
     });
     crate::idle::keep(t);
-}
-
-// ---------------- keys on clips (21 Dec 2026) ----------------
-// A clip's keys are read when it opens; the Keys global (keys.slint) gets the play line's moment every frame while it
-// plays and on every seek. The working out is keys.rs.
-
-thread_local! {
-    /// the open clip's keys, and the last picture handed over (nothing is set while it doesn't change)
-    static KEYS: std::cell::RefCell<(Vec<crate::keys::Ev>, String)> = const { std::cell::RefCell::new((vec![], String::new())) };
-}
-
-/// a clip opened in the player
-pub fn keys_open(a: &AppWindow, clip: &std::path::Path, thumbs: &std::path::Path) {
-    let ev = crate::keys::read(clip, thumbs);
-    let look = crate::rec_core::rec().map(|r| r.settings().keys_look).unwrap_or_default();
-    let k = a.global::<crate::Keys>();
-    k.set_on(!ev.is_empty());
-    k.set_look(look.into());
-    KEYS.with(|c| *c.borrow_mut() = (ev, String::new()));
-    keys_frame(a, 0.0);
 }
 
 /// the editor's Clip panel: does the open clip have keys, and what the edit says about them (ed_keys.rs)
@@ -1357,7 +1541,7 @@ pub fn keys_panel(a: &AppWindow, e: &crate::editor::Editor) {
     g.set_has(l.is_some());
     if let Some(l) = l {
         g.set_on(l.on);
-        g.set_side(l.side.to_string().into());
+        g.set_side(if l.at.is_some() { "".into() } else { l.side.to_string().into() });
         g.set_size(l.size as f32);
     }
 }
@@ -1370,31 +1554,6 @@ pub fn vertical_panel(a: &AppWindow, e: &crate::editor::Editor) {
     let own = e.own_choice();
     g.set_own_can(own.is_some());
     g.set_own(own == Some(true));
-}
-
-/// the play line is at `t` seconds
-pub fn keys_frame(a: &AppWindow, t: f64) {
-    KEYS.with(|c| {
-        let mut c = c.borrow_mut();
-        if c.0.is_empty() { return; }
-        let k = a.global::<crate::Keys>();
-        let t = t as f32;
-        let (al, since) = crate::keys::state_at(&c.0, t);
-        let look = k.get_look();
-        let bars = if look == "lanes" { crate::keys::bars(&c.0, t) } else { vec![] };
-        // what changed since the last frame (a key, a fade step, a bar that moved)
-        let sig = format!("{al:?}{bars:?}");
-        if sig == c.1 { return; }
-        c.1 = sig;
-        k.set_a(slint::ModelRc::new(slint::VecModel::from(al.to_vec())));
-        if look == "pressed" {
-            let caps: Vec<crate::KeyCap> = crate::keys::shown(&al, &since).into_iter().map(|(id, a)| crate::KeyCap { id: id as i32, label: crate::keys::label(id).into(), a }).collect();
-            k.set_shown(slint::ModelRc::new(slint::VecModel::from(caps)));
-        }
-        if look == "lanes" {
-            k.set_bars(slint::ModelRc::new(slint::VecModel::from(bars.into_iter().map(|(lane, y0, y1)| crate::KeyBar { lane, y0, y1 }).collect::<Vec<_>>())));
-        }
-    });
 }
 
 // ---------- Quick montage: from the library's selection into the open editor. The way in is the one of "Edit together"
@@ -1447,6 +1606,55 @@ pub fn montage_after_open(a: &AppWindow) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Save over the clip, and the PC goes off before the new file is on the drive: the old clip comes back. Whole = the new one stays.
+    #[test]
+    fn a_save_the_pc_did_not_survive_brings_the_old_clip_back() {
+        let dir = std::env::temp_dir().join(format!("echo-before-{}", std::process::id()));
+        let thumbs = dir.join(".thumbs");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&thumbs).unwrap();
+        let (old, new) = (dir.join("old.mp4"), dir.join("new.mp4"));
+        for (p, secs) in [(&old, "4"), (&new, "2")] {
+            let o = std::process::Command::new("ffmpeg").args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30", "-t", secs, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-bf", "0"]).arg(p).status();
+            if !o.is_ok_and(|s| s.success()) { eprintln!("no ffmpeg with libx264 here - skipped"); return; }
+        }
+        let (was, is) = (std::fs::read(&old).unwrap(), std::fs::read(&new).unwrap());
+        let clip = dir.join("My clip.mp4");
+        let left = || std::fs::read_dir(&thumbs).unwrap().count();
+        let over = |new: &[u8]| {
+            std::fs::write(&clip, &was).unwrap();
+            let made = dir.join("made.mp4");
+            std::fs::write(&made, &is).unwrap();
+            let b = Before::keep(&clip, &made, &thumbs).expect("the old one is kept");
+            std::fs::write(&made, new).unwrap();
+            std::fs::rename(&made, &clip).unwrap();
+            b
+        };
+        // the normal case: on the drive, the old one goes
+        over(&is).settle();
+        assert_eq!((std::fs::read(&clip).unwrap() == is, left()), (true, 0));
+        // the PC went off: whole anyway
+        std::mem::forget(over(&is));
+        mend(&thumbs);
+        assert_eq!((std::fs::read(&clip).unwrap() == is, left()), (true, 0));
+        // ... with its end never written, and with nothing in it at all
+        let mut half = is.clone();
+        let n = half.len();
+        half[n * 3 / 4..].fill(0);
+        let none = vec![0; n];
+        for broken in [&half[..], &none, &is[..n / 2], &[]] {
+            std::mem::forget(over(broken));
+            mend(&thumbs);
+            assert_eq!((std::fs::read(&clip).unwrap() == was, left()), (true, 0), "{} bytes", broken.len());
+        }
+        // one that still waits isn't written over
+        let b = over(&is);
+        assert!(Before::keep(&clip, &new, &thumbs).is_none());
+        b.gone();
+        assert_eq!(left(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// a start between keyframes re-encodes; on (or just after) a keyframe, or unknown, it stays a fast copy
     #[test]
@@ -1561,8 +1769,8 @@ mod tests {
         let out = trim(&src, "out.mp4", 5.3, 8.0, 10.0);
         // from the next keyframe on (6.0) the very same pictures: a re-encoded one is never the same to the bit
         assert!(first(&out, "0.7").len() == 32 && first(&out, "0.7") == first(&src, "6.0"));
-        // nothing of what was cut off is left in the file
-        assert!(echo_core::recorder::hidden_start(&out) < 0.02);
+        // nothing of what was cut off is left in the file (two pictures' time: some are drawn from later ones here)
+        assert!(echo_core::recorder::hidden_start(&out) < 0.07);
         // the preview goes round without standing still: 3 rounds, never the same picture for a quarter second. Also with a file that hides
         // its first pictures, as other programs' trims do
         let hides = dir.join("hides.mp4");

@@ -202,6 +202,9 @@ pub use tracknames::{app_track, seven_tags};
 // an MP4's video codec read from its headers (no ffprobe), e.g. "is this clip AV1 already?"
 #[path = "recorder/mp4box.rs"]
 pub mod mp4box;
+// an MP4 written from parts of others in one go (trims, saves)
+#[path = "recorder/mp4cut.rs"]
+pub mod mp4cut;
 pub use mp4box::{av1_from_header, hidden_start, video_info};
 // a mark on a clip or a long recording: plain bookmarks and auto-clip moments with their kind and label
 #[path = "recorder/marks.rs"]
@@ -872,7 +875,11 @@ impl Recorder {
         }
         let duration = match fs::read_to_string(&dur_file).ok().and_then(|s| s.trim().parse().ok()) {
             Some(d) => d,
-            None => {
+            // (read from the clip's own index; ffprobe only where Echo can't)
+            None => if let Some(d) = mp4cut::read(&clip).ok().map(|m| m.length()).filter(|d| *d > 0.0) {
+                let _ = fs::write(&dur_file, d.to_string());
+                d
+            } else {
                 let out = hidden("ffprobe")
                     .args(["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1"])
                     .arg(&clip)
@@ -1185,6 +1192,7 @@ impl Recorder {
         });
         let fps = if REC_MODE.load(Ordering::Relaxed) { self.settings().for_recording().fps } else { self.settings().fps } as u64;
         *g = Some(Session { dir, started: Instant::now(), lost0: self.lost_total(), fps, stop, worker: Some(worker), marks: Vec::new() });
+        crate::keytrail::session(Some(SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64()) - 2.0 * SEG as f64));
         log_line("session: manual recording started");
         Ok(())
     }
@@ -1218,6 +1226,9 @@ impl Recorder {
         let tmp = out.with_extension("saving.tmp");
         let r = self.finish_record(&s.dir, &tmp, progress);
         recfeed::set_live(&s.dir, false);
+        // the keys it noted, before the list forgets them (and when it couldn't be saved there is nothing to note them for)
+        let keys = r.as_ref().map(|t| t.keys(crate::keytrail::since)).unwrap_or_default();
+        crate::keytrail::session(None);
         let times = match r.and_then(|times| rename_patient(&tmp, &out).map(|_| times)) {
             Ok(times) => times,
             Err(e) => {
@@ -1235,6 +1246,7 @@ impl Recorder {
         let out = out.to_string_lossy().to_string();
         log_line(&format!("session: {} min -> {out}", s.started.elapsed().as_secs() / 60));
         let _ = self.thumb(&out);
+        crate::keytrail::put(&out, &self.thumbs_dir(), &keys);
         let marks = times.marks(&s.marks);
         if !marks.is_empty() {
             log_line(&format!("session: {} of {} bookmarks", marks.len(), s.marks.len()));

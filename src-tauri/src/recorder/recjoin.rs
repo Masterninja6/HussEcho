@@ -181,6 +181,14 @@ impl Times {
     pub fn ends(&self) -> Vec<f64> {
         self.all.iter().filter(|t| t.1).map(|t| t.0).collect()
     }
+    /// The keys noted while it ran, in seconds into the video. They go the way of the bookmarks: one pressed or let go in a hole counts at
+    /// the first picture after it, so a key never stays down because it was let go while nothing was recorded
+    pub fn keys(&self, since: impl Fn(f64) -> Vec<(f64, u8, bool)>) -> Vec<(f64, u8, bool)> {
+        let Some(from) = self.ends().first().map(|e| e - SEG as f64) else { return vec![] };
+        let late = crate::keytrail::BEHIND;
+        let noted: Vec<Bookmark> = since(from - late).into_iter().map(|e| Bookmark { t: (e.0 + late).max(from), k: format!("{}", e.1 as u32 * 2 + e.2 as u32), ..Bookmark::plain(0.0) }).collect();
+        self.marks(&noted).into_iter().filter_map(|m| m.k.parse::<u32>().ok().map(|k| (m.t, (k / 2) as u8, k % 2 == 1))).collect()
+    }
     /// where bookmarks (unix seconds) are in the video
     pub fn marks(&self, marks: &[Bookmark]) -> Vec<Bookmark> {
         let left: Vec<f64> = self.all.iter().filter(|t| !t.1).map(|t| t.0).chain(self.gone.iter().copied()).collect();
@@ -247,6 +255,20 @@ pub(super) fn only_the_rest(dir: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_recordings_keys_follow_the_video_over_a_hole() {
+        // pieces of 2 s from 100 to 104, a hole, then 206 to 210
+        let t = Times { first: 0, all: [102.0, 104.0, 208.0, 210.0].map(|t| (t, true)).to_vec(), gone: vec![] };
+        let got = t.keys(|from| {
+            assert_eq!(from, 100.0 - crate::keytrail::BEHIND);
+            // W down before it began, let go in the hole; the click after it
+            vec![(100.0, 0, true), (150.0, 0, false), (207.0, 16, true), (207.5, 16, false)]
+        });
+        let b = crate::keytrail::BEHIND;
+        assert_eq!(got.iter().map(|e| ((e.0 * 100.0).round() / 100.0, e.1, e.2)).collect::<Vec<_>>(), vec![(b, 0, true), (4.0, 0, false), (5.0 + b, 16, true), (5.5 + b, 16, false)]);
+        assert!(Times::default().keys(|_| vec![(1.0, 0, true)]).is_empty());
+    }
 
     #[test]
     fn too_little_room_is_said_before_the_join() {

@@ -6,9 +6,9 @@
 use std::time::{Duration, Instant};
 
 /// how long a message stays, from its last change on
-const STAYS: Duration = Duration::from_millis(2300);
+const STAYS: Duration = Duration::from_millis(5000);
 /// one that says what went wrong has to be read
-const STAYS_BAD: Duration = Duration::from_millis(5000);
+const STAYS_BAD: Duration = Duration::from_millis(7000);
 
 #[derive(Default)]
 pub struct Card {
@@ -89,7 +89,7 @@ mod tests {
         assert_eq!(say(300, "Clip saved"), "Clip saved");
         assert_eq!(say(1200, "Clip saved"), "2 clips saved");
         assert_eq!(say(3000, "Auto-clip saved"), "3 clips saved");
-        assert_eq!(say(6000, "Clip saved"), "Clip saved", "the card was gone");
+        assert_eq!(say(8100, "Clip saved"), "Clip saved", "the card was gone");
     }
 
     #[test]
@@ -98,7 +98,7 @@ mod tests {
         let at = |ms: u64| t + Duration::from_millis(ms);
         assert_eq!(c.again(t), None);
         c.next("Clip saved", true, t);
-        assert_eq!(c.again(at(500)), Some(("Clip saved".into(), Duration::from_millis(1800))));
+        assert_eq!(c.again(at(500)), Some(("Clip saved".into(), Duration::from_millis(4500))));
         assert_eq!(c.next("Clip saved", true, at(900)).0, "2 clips saved", "a correction isn't another clip");
         assert_eq!(c.again(at(20_000)), None, "a slow save never brings the card back");
         c.next("Bookmarked", true, at(21_000));

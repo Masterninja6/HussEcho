@@ -136,6 +136,10 @@ pub struct Settings {
     pub bookmark_key: String,
     /// small "clip saved" popup over games
     pub show_overlay: bool,
+    /// which of its cards come: a saved clip, a screenshot, a recording's start and end (what went wrong always does)
+    pub popup_clip: bool,
+    pub popup_shot: bool,
+    pub popup_rec: bool,
     /// library: "On this day" bar with a clip from the same date in an earlier year
     pub on_this_day: bool,
     /// pause the replay buffer after this many idle minutes (0 = never)
@@ -179,11 +183,13 @@ pub struct Settings {
     /// hotkey that shows Echo's window / sends it back to the tray ("" = off)
     pub show_key: String,
     /// keys on clips (21 Dec 2026): note W A S D and a few more keys and mouse buttons while a game is in front, to draw
-    /// them on clips. Off until turned on (keytrail.rs).
+    /// them on clips (keytrail.rs). On for new setups since 1 Jan 2027; who had it off keeps it off.
     pub keys_on_clips: bool,
     /// how the keys look on a clip: "keyboard" (the little keyboard and mouse, lit), "pressed" (only what's down, fading),
     /// "lanes" (a bar per key for how long it was held); "" = keyboard
     pub keys_look: String,
+    /// where the keys are in new clips and how big (pl_keys.rs, keydraw.rs `Layer` as JSON); "" = at the left, below
+    pub keys_place: String,
     /// privacy hotkey: pauses recording and empties the replay buffer, press again to record again ("" = off;
     /// 29 Nov 2026, from iKoch)
     pub privacy_key: String,
@@ -406,6 +412,9 @@ impl Default for Settings {
             idle_v: 1,
             bookmark_key: "Shift+F9".into(),
             show_overlay: true,
+            popup_clip: true,
+            popup_shot: true,
+            popup_rec: true,
             on_this_day: true,
             idle_pause_min: 10,
             copy_default: "full".into(),
@@ -432,8 +441,9 @@ impl Default for Settings {
             r2_url: String::new(),
             mic_mute_key: String::new(),
             show_key: String::new(),
-            keys_on_clips: false,
-            keys_look: String::new(),
+            keys_on_clips: true,
+            keys_look: "pressed".into(),
+            keys_place: String::new(),
             privacy_key: String::new(),
             camera_key: "Shift+F8".into(),
             camera_device: String::new(),

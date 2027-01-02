@@ -83,9 +83,59 @@ fn drop_window() -> Option<crate::PopupWin> {
     WIN.with(|w| w.borrow_mut().take()).map(|(w, _)| w)
 }
 
+/// What a card is about: the first three have a switch each (Settings > Notifications) and a picture of their own
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Clip,
+    Shot,
+    RecOn,
+    RecEnd,
+    Other,
+}
+impl Kind {
+    /// What went wrong is always shown
+    fn wanted(self, s: &echo_core::settings::Settings, ok: bool) -> bool {
+        s.show_overlay
+            && (!ok
+                || match self {
+                    Kind::Clip => s.popup_clip,
+                    Kind::Shot => s.popup_shot,
+                    Kind::RecOn | Kind::RecEnd => s.popup_rec,
+                    Kind::Other => true,
+                })
+    }
+    /// ui/popup.slint Badge: 0 tick, 1 camera, 2 the recording's dot, 3 its square
+    fn glyph(self) -> i32 {
+        match self {
+            Kind::Shot => 1,
+            Kind::RecOn => 2,
+            Kind::RecEnd => 3,
+            _ => 0,
+        }
+    }
+}
+
+/// Where the card goes: left, top, right, bottom of the monitor the game is on. None = the main one. Chosen once per card
+#[cfg(windows)]
+static AREA: std::sync::Mutex<Option<[i32; 4]>> = std::sync::Mutex::new(None);
+
+/// The game in front has the card on its own monitor. Without one: the main monitor, as always
+#[cfg(windows)]
+fn pick_monitor() -> bool {
+    let area = echo_core::recorder::detect_game().and_then(|_| echo_core::winutil::monitor_area(echo_core::winutil::foreground_hwnd()));
+    let mut a = AREA.lock().unwrap_or_else(|e| e.into_inner());
+    std::mem::replace(&mut *a, area) != area
+}
+
+/// Top left corner of a window whose right edge is `gap.0` from the monitor's right edge and its top `gap.1` below the monitor's top
+#[cfg_attr(not(windows), allow(dead_code))]
+fn corner(area: [i32; 4], gap: (i32, i32), width: i32) -> (i32, i32) {
+    ((area[2] - gap.0 - width).max(area[0]), area[1] + gap.1)
+}
+
 /// Any thread. `icon` = data:image/png;base64 (the game's icon) or "" (tick / cross).
-pub fn show(title: &str, sub: &str, ok: bool, icon: &str) {
-    if !rec().is_some_and(|r| r.settings().show_overlay) {
+pub fn show(kind: Kind, title: &str, sub: &str, ok: bool, icon: &str) {
+    if !rec().is_some_and(|r| kind.wanted(&r.settings(), ok)) {
         return;
     }
     AT.store(now(), Ordering::Relaxed);
@@ -108,13 +158,13 @@ pub fn show(title: &str, sub: &str, ok: bool, icon: &str) {
         }
         return;
     }
-    show_window(title, sub, ok, icon);
+    show_window(kind, title, sub, ok, icon);
 }
 
 /// The line and picture of a clip's card that is still up, when the saved clip is another than the key expected. Never brings one back
 pub fn correct(sub: &str, icon: &str) {
     if use_window() && can_show() {
-        put(None, sub, true, icon);
+        put(Kind::Clip, None, sub, true, icon);
     }
 }
 
@@ -154,18 +204,29 @@ pub fn test_hook() -> bool {
     }
     crate::i18n::set_lang(&crate::i18n::saved_lang());
     const LONG: &str = "Nothing to save yet - recording started a moment ago. Try again in a few seconds.";
-    let shows: [(u64, &str, &str, bool); 8] = [
+    let shows: [(u64, &str, &str, bool); 11] = [
         (1300, "Clip saved", "Counter-Strike 2 · 30 s", true), // sample text
+        (21000, "Screenshot saved", "Counter-Strike 2", true), // sample text
+        (22000, "Recording", "Press the key again to stop", true), // sample text
+        (23000, "Recording saved", "Counter-Strike 2 · 20:00", true), // sample text
         (5300, "Clip saved", "Counter-Strike 2 · 30 s", true), // sample text
         (5900, "Clip saved", "Counter-Strike 2 · 1:00", true), // sample text
         (6200, "Auto-clip saved", "Ace · A game with quite a long name in its title bar", true), // sample text
         (10400, "Couldn't save clip", LONG, false), // sample text
         (13000, "Bookmark set", "", true), // sample text
         (13600, "Not recording", "Paused - no game is running", false), // sample text
-        (20000, "Clip saved", "Minecraft · 20:00", true), // sample text
+        (19500, "Clip saved", "Minecraft · 20:00", true), // sample text
     ];
     for (at, t, s, ok) in shows {
-        slint::Timer::single_shot(Duration::from_millis(at), move || show_window(t, s, ok, ""));
+        slint::Timer::single_shot(Duration::from_millis(at), move || {
+            let kind = match t {
+                "Screenshot saved" => Kind::Shot, // sample text
+                "Recording" => Kind::RecOn, // sample text
+                "Recording saved" => Kind::RecEnd, // sample text
+                _ => Kind::Clip,
+            };
+            show_window(kind, t, s, ok, "")
+        });
     }
     // ECHO_POPUP_TEST=<folder>: a picture every 40 ms too, to look at the way from one message to the next
     let (dir, frames, t0) = (std::path::PathBuf::from(std::env::var("ECHO_POPUP_TEST").unwrap_or_default()), slint::Timer::default(), std::time::Instant::now());
@@ -190,15 +251,17 @@ thread_local! {
     static UP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-fn show_window(title: &str, sub: &str, ok: bool, icon: &str) {
-    put(Some(title), sub, ok, icon);
+fn show_window(kind: Kind, title: &str, sub: &str, ok: bool, icon: &str) {
+    put(kind, Some(title), sub, ok, icon);
 }
 /// no title = the card that's up keeps its headline and its time
-fn put(title: Option<&str>, sub: &str, ok: bool, icon: &str) {
+fn put(kind: Kind, title: Option<&str>, sub: &str, ok: bool, icon: &str) {
     let (title, sub, icon) = (title.map(str::to_string), sub.to_string(), icon.to_string());
-    // 0 = the tick or the cross
-    let pic = if icon.is_empty() { 0 } else { icon.bytes().fold(7i32, |h, b| h.wrapping_mul(31).wrapping_add(b as i32)) | 1 };
+    // an even number = one of the drawn pictures
+    let pic = if icon.is_empty() { kind.glyph() * 2 } else { icon.bytes().fold(7i32, |h, b| h.wrapping_mul(31).wrapping_add(b as i32)) | 1 };
     let png = icon.strip_prefix("data:image/png;base64,").and_then(echo_core::recorder::unb64);
+    #[cfg(windows)]
+    let moved = title.is_some() && pick_monitor();
     let _ = slint::invoke_from_event_loop(move || {
         let now = std::time::Instant::now();
         let Some((head, stays)) = CARD.with(|c| match &title {
@@ -216,11 +279,8 @@ fn put(title: Option<&str>, sub: &str, ok: bool, icon: &str) {
         });
         let wraps = sentence(&sub, ok);
         let stays = if ok && wraps && sub.chars().count() > 40 { stays.max(Duration::from_secs(6)) } else { stays };
-        let note = crate::PopNote { head: head.into(), sub: sub.into(), ok, wraps, has_icon: ok && img.is_some(), pic, icon: img.unwrap_or_default() };
-        if let Some((a, b)) = crate::rec_core::accent() {
-            w.set_grad_a(a);
-            w.set_grad_b(b);
-        }
+        let note = crate::PopNote { head: head.into(), sub: sub.into(), ok, wraps, glyph: kind.glyph(), has_icon: ok && img.is_some(), pic, icon: img.unwrap_or_default() };
+        crate::look::popup(&w);
         // up already: the new message fades in over the old one and the card glides to its size. Else it opens at that size
         let up = UP.with(|u| u.replace(true));
         w.set_glide(up);
@@ -229,6 +289,10 @@ fn put(title: Option<&str>, sub: &str, ok: bool, icon: &str) {
         w.set_second(second);
         if up {
             w.set_on(true);
+            #[cfg(windows)]
+            if moved && hwnd != 0 {
+                place(&w, hwnd);
+            }
             follow(&w, hwnd);
         } else {
             w.set_on(false);
@@ -352,6 +416,15 @@ fn visible(w: &crate::PopupWin, hwnd: isize, on: bool) {
 /// shows or hides the window, and tells the recorder where the card is: it looks whether the card stays out of the recording
 #[cfg(windows)]
 fn on_screen(w: &crate::PopupWin, hwnd: isize, on: bool) {
+    if on {
+        echo_core::winutil::click_through(hwnd);
+        // test hook: the picture of the screen shows the card too
+        #[cfg(debug_assertions)]
+        if std::env::var_os("ECHO_POPUP_SEEN").is_some() {
+            // SAFETY: a style call on the window Echo made.
+            unsafe { windows_sys::Win32::UI::WindowsAndMessaging::SetWindowDisplayAffinity(hwnd as _, 0) };
+        }
+    }
     echo_core::winutil::overlay_visible(hwnd, on);
     echo_core::popupmark::up(on.then(|| card_at(w, hwnd)));
 }
@@ -385,7 +458,7 @@ static GL_LOGGED: AtomicBool = AtomicBool::new(false);
 #[cfg(windows)]
 static PLACE_LOGGED: AtomicBool = AtomicBool::new(false);
 
-/// Windows: put the popup top right of the main monitor and cut the window to the card's rounded rectangle.
+/// Windows: put the popup top right of the game's monitor (AREA) and cut the window to the card's rounded rectangle.
 /// 11 Nov 2026: on a tester's PC (AMD, Echo 2.0.4) the see-through part of the popup drew BLACK - a box around and
 /// left of the card (the window was 360x84 for a 220-340 x 58 card). See-through on Windows = winit's DWM blur-behind
 /// + an OpenGL surface with alpha; whether DWM honours the alpha depends on the GPU driver's OpenGL present path.
@@ -394,12 +467,10 @@ static PLACE_LOGGED: AtomicBool = AtomicBool::new(false);
 fn place(w: &crate::PopupWin, hwnd: isize) {
     use windows_sys::Win32::Foundation::{POINT, RECT};
     use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, GetSystemMetrics, GetWindowRect, SetWindowPos, SM_CXSCREEN, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, GetSystemMetrics, GetWindowRect, SetWindowPos, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER};
     let h = hwnd as windows_sys::Win32::Foundation::HWND;
     // 1080p vs 1440p: the popup's scale = system x Echo's size (uiscale.rs), before the window is cut to the card
     crate::uiscale::fit_popup(w);
-    let sf = w.window().scale_factor();
-    let px = |v: f32| (v * sf).round() as i32;
     // window rect, client size, and where the client area starts inside the window (0,0 for Echo's frameless popup)
     // SAFETY: reads the popup window's own rects into structs Windows fills.
     let rects = || unsafe {
@@ -409,13 +480,28 @@ fn place(w: &crate::PopupWin, hwnd: isize) {
         ClientToScreen(h, &mut p);
         (r, c.right - c.left, c.bottom - c.top, p.x - r.left, p.y - r.top)
     };
-    let (_, cw, _, ox, oy) = rects();
-    // the card's right edge 30 px from the main monitor's right edge, its top 34 px down (where it was before:
+    // the card's right edge 30 px from the monitor's right edge, its top 34 px down (where it was before:
     // window at right - 380 / top 24 with the old 10 px margin)
-    // SAFETY: positions the popup window Echo made; a stale handle only makes it fail.
-    unsafe {
-        SetWindowPos(h, std::ptr::null_mut(), GetSystemMetrics(SM_CXSCREEN) - px(30.0) - (ox + cw), px(34.0) - oy, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    // SAFETY: two numbers of the system; no arguments that could be wrong.
+    let main = || unsafe { [0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)] };
+    // ECHO_OFFSCREEN: a screen nobody sees, far left of all of them
+    let area = if std::env::var_os("ECHO_OFFSCREEN").is_some() { [-22560, -20000, -20000, -18560] } else { AREA.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or_else(main) };
+    let put = || {
+        let (_, cw, _, ox, oy) = rects();
+        let px = |v: f32| (v * w.window().scale_factor()).round() as i32;
+        let (x, y) = corner(area, (px(30.0), px(34.0) - oy), ox + cw);
+        // SAFETY: positions the popup window Echo made; a stale handle only makes it fail.
+        unsafe { SetWindowPos(h, std::ptr::null_mut(), x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
+    };
+    put();
+    // another monitor can have another scale: the size for it, and the place for that size
+    let was = w.window().scale_factor();
+    crate::uiscale::fit_popup(w);
+    if was != w.window().scale_factor() {
+        put();
     }
+    let sf = w.window().scale_factor();
+    let px = |v: f32| (v * sf).round() as i32;
     let ok = cut(w, hwnd);
     let (r, cw, ch, ox, oy) = rects();
     let card = px(w.get_card_w());
@@ -604,6 +690,31 @@ pub fn leave() {
     #[cfg(windows)]
     if let Some(x) = WIN.with(|w| w.borrow_mut().take()) {
         std::mem::forget(x);
+    }
+}
+
+#[cfg(test)]
+mod card_tests {
+    use super::*;
+
+    #[test]
+    fn each_card_has_its_switch_and_a_failure_always_shows() {
+        let mut s = echo_core::settings::Settings::default();
+        let all = [Kind::Clip, Kind::Shot, Kind::RecOn, Kind::RecEnd, Kind::Other];
+        assert!(all.iter().all(|k| k.wanted(&s, true)), "all on to begin with");
+        (s.popup_clip, s.popup_shot, s.popup_rec) = (false, true, false);
+        assert_eq!(all.map(|k| k.wanted(&s, true)), [false, true, false, false, true]);
+        assert!(all.iter().all(|k| k.wanted(&s, false)), "what went wrong");
+        s.show_overlay = false;
+        assert!(!all.iter().any(|k| k.wanted(&s, true) || k.wanted(&s, false)), "the whole popup is off");
+    }
+
+    #[test]
+    fn the_card_goes_to_the_top_right_of_any_monitor() {
+        assert_eq!(corner([0, 0, 2560, 1440], (30, 34), 340), (2190, 34));
+        assert_eq!(corner([0, -1440, 2560, 0], (30, 34), 340), (2190, -1406), "one above");
+        assert_eq!(corner([-1080, -868, 0, 1052], (30, 34), 340), (-370, -834), "one on the left");
+        assert_eq!(corner([-300, 0, 0, 200], (30, 34), 340).0, -300, "never over onto the next monitor");
     }
 }
 

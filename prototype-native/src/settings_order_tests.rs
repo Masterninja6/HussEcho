@@ -51,7 +51,7 @@ fn nothing_got_lost_and_nothing_is_there_twice() {
         ("sharing", &["copy_default", "discord_free_mb", "discord_basic_mb", "discord_nitro_mb", "discord_custom_mb"]),
         ("cloud", &["cloud:filen", "cloud:gdrive", "cloud:mega", "cloud:pcloud", "cloud:own"]),
         ("appearance", &["langpick", "theme_accent", "theme_bg", "theme_btn", "themereset", "look_corners", "lookpic", "bgfx", "bgfx_still", "motion", "ui_scale", "lib_cols", "home_page", "start_page", "on_this_day", "hover_play"]),
-        ("notify", &["show_overlay", "sound_volume", "sound_on_save", "sound:saved", "snd:saved", "sound_on_fail", "sound_on_mark", "sound_on_shot", "sound_on_stop"]),
+        ("notify", &["show_overlay", "popup_clip", "popup_shot", "popup_rec", "sound_volume", "sound_on_save", "sound:saved", "snd:saved", "sound_on_fail", "sound_on_mark", "sound_on_shot", "sound_on_stop"]),
         ("app", &["start_with_windows", "start_minimized", "close_to_tray", "open_maximized"] ),
         ("help", &["play_cpu", "selftest", "sendlog", "restartrec", "tour", "welcome"]),
     ];

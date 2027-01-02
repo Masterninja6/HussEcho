@@ -284,6 +284,33 @@ pub fn make_overlay(hwnd: isize) {
     }
 }
 
+/// The pop-up lets the mouse through to the game below it (1 Jan 2027). Layered + transparent is what Windows asks for so that clicks go on
+/// to windows of other programs; the whole window stays as visible as it was (255), its own see-through parts come from its picture.
+pub fn click_through(hwnd: isize) {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    // SAFETY: style calls on the overlay window Echo made; a stale handle only makes them fail.
+    unsafe {
+        let h = HWND(hwnd as *mut core::ffi::c_void);
+        let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+        let want = ex | (WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0) as isize;
+        if want != ex { SetWindowLongPtrW(h, GWL_EXSTYLE, want); }
+        let _ = SetLayeredWindowAttributes(h, windows::Win32::Foundation::COLORREF(0), 255, LWA_ALPHA);
+    }
+}
+
+/// The monitor a window is on: left, top, right, bottom in pixels of the whole desktop. None = it's on none
+pub fn monitor_area(hwnd: isize) -> Option<[i32; 4]> {
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONULL};
+    let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    // SAFETY: Windows checks the window handle; mi has its size set and lives through the call.
+    let known = unsafe {
+        let m = MonitorFromWindow(HWND(hwnd as *mut core::ffi::c_void), MONITOR_DEFAULTTONULL);
+        !m.is_invalid() && GetMonitorInfoW(m, &mut mi).as_bool()
+    };
+    let r = mi.rcMonitor;
+    known.then_some([r.left, r.top, r.right, r.bottom])
+}
+
 /// Windows' build number (19045 = the last Windows 10), 0 = not known
 pub fn windows_build() -> u32 {
     use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};

@@ -71,17 +71,43 @@ fn not_measured(e: &std::io::Error) {
 
 /// the clips folder is read on a worker at start. Small libraries are back within `wait` (the window then
 /// shows them at once, as before); a big one (HDD / network folder) no longer holds the window up - it opens with
-/// an empty list and the clips come in when read (`scan_finish`).
+/// the clips it had the last time (libindex.rs), or an empty list, and what the folder holds comes in when read (`scan_finish`).
 pub fn scan_start(dir: &Path, wait: Duration) -> (Vec<crate::library::Clip>, Option<std::sync::mpsc::Receiver<Vec<crate::library::Clip>>>) {
+    scan_from(&crate::libindex::file(), dir, wait)
+}
+
+fn scan_from(index: &Path, dir: &Path, wait: Duration) -> (Vec<crate::library::Clip>, Option<std::sync::mpsc::Receiver<Vec<crate::library::Clip>>>) {
     let (tx, rx) = std::sync::mpsc::channel();
-    let d = dir.to_path_buf();
-    std::thread::spawn(move || {
-        let _ = tx.send(crate::library::scan(&d));
+    let (d, at) = (dir.to_path_buf(), index.to_path_buf());
+    let spawned = std::thread::Builder::new().name("clips folder".into()).spawn(move || {
+        let _ = tx.send(crate::library::scan_with(&d, &crate::libindex::known(&at, &d)));
     });
+    let last = crate::libindex::clips(index, dir);
+    if !last.is_empty() && spawned.is_ok() {
+        return (last, Some(rx));
+    }
     match rx.recv_timeout(wait) {
-        Ok(v) => (v, None),
+        Ok(v) => {
+            // for the next start (a late one is written by `scan_finish`)
+            if let Some(t) = crate::libindex::text(dir, v.iter()) {
+                let at = index.to_path_buf();
+                std::thread::spawn(move || crate::libindex::keep(&at, &t));
+            }
+            (v, None)
+        }
         Err(_) => (vec![], Some(rx)),
     }
+}
+
+/// What the start-up read brought, once: the timer that asks can come round again before it is gone, and the closed line then looked like an
+/// empty folder (every clip was looked up on the drive, with the window standing still)
+fn answer<T>(rx: &mut Option<std::sync::mpsc::Receiver<Vec<T>>>) -> Option<Vec<T>> {
+    let got = match rx.as_ref()?.try_recv() {
+        Err(std::sync::mpsc::TryRecvError::Empty) => return None,
+        r => r.unwrap_or_default(),
+    };
+    *rx = None;
+    Some(got)
 }
 
 /// the start-up read came back late: the library takes the clips and every view follows (`sync` = main.rs's)
@@ -91,16 +117,19 @@ pub fn scan_finish(a: &AppWindow, lib: &std::rc::Rc<crate::library::LibModel>, r
     let holder = std::rc::Rc::new(std::cell::RefCell::new(None::<slint::Timer>));
     let h2 = holder.clone();
     let t = slint::Timer::default();
+    let mut rx = Some(rx);
     t.start(slint::TimerMode::Repeated, Duration::from_millis(50), move || {
-        let clips = match rx.try_recv() {
-            Ok(v) => v,
-            Err(std::sync::mpsc::TryRecvError::Empty) => return,
-            Err(_) => vec![],
-        };
+        let Some(clips) = answer(&mut rx) else { return };
         let x = h2.borrow_mut().take();
         slint::Timer::single_shot(Duration::from_millis(0), move || drop(x));
         let n = clips.len();
-        lib.load_scanned(clips);
+        let known = lib.len();
+        let other = lib.settle(clips);
+        crate::libindex::keep_later(&lib.root(), &lib);
+        if known > 0 && !other {
+            eprintln!("library: {n} clips, all as they were the last time");
+            return;
+        }
         lib.refresh();
         sync(true);
         if let Some(a) = w.upgrade() {
@@ -144,6 +173,7 @@ pub fn add_now(a: &AppWindow, lib: &std::rc::Rc<crate::library::LibModel>, clip:
 /// the library has other clips now: every view follows
 fn took(a: &AppWindow, lib: &std::rc::Rc<crate::library::LibModel>) {
     lib.saving_expire();
+    crate::libindex::keep_later(&lib.root(), lib);
     lib.refresh();
     crate::home_fill(a, lib);
     // only in the library - pick_filter switches the view, it pulled Home / Settings away
@@ -201,5 +231,39 @@ mod tests {
         let (age, free, at) = *HEALTH.lock().unwrap();
         assert_eq!((age, free), (Some(2.0), 7));
         assert!(at.is_some_and(|t| t.elapsed() < Duration::from_secs(4)), "not twice a second");
+    }
+
+    #[test]
+    fn the_read_of_the_folder_is_taken_once() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut rx = Some(rx);
+        assert!(answer::<u8>(&mut rx).is_none(), "not there yet");
+        tx.send(vec![1]).unwrap();
+        drop(tx);
+        assert_eq!(answer(&mut rx), Some(vec![1]));
+        assert_eq!(answer(&mut rx), None, "an empty folder was seen here");
+        // the thread broke off: it isn't waited for for ever
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+        drop(tx);
+        assert_eq!(answer(&mut Some(rx)), Some(vec![]));
+    }
+
+    #[test]
+    fn a_library_that_is_read_fast_is_kept_for_the_next_start_too() {
+        let d = std::env::temp_dir().join(format!("echo-scan-keep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("clips/Game")).unwrap();
+        for n in ["a.mp4", "b.mp4"] { std::fs::write(d.join("clips/Game").join(n), b"x").unwrap(); }
+        let (index, clips) = (d.join("index.tsv"), d.join("clips"));
+        let (v, late) = scan_from(&index, &clips, Duration::from_secs(20));
+        assert!(v.len() == 2 && late.is_none());
+        for _ in 0..200 {
+            if index.exists() { break; }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let (v, late) = scan_from(&index, &clips, Duration::ZERO);
+        assert_eq!(v.len(), 2, "there at once");
+        assert_eq!(late.unwrap().recv().unwrap().len(), 2);
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

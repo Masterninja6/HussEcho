@@ -270,7 +270,7 @@ thread_local! {
 /// top right, never takes focus; Linux: a desktop notification), so nobody has to switch back to see it's ready
 fn link_popup(a: &AppWindow) {
     if !crate::hdr_home::in_front(a) {
-        crate::popup::show("Link copied", "Paste it into Discord or anywhere", true, "");
+        crate::popup::show(crate::popup::Kind::Other, "Link copied", "Paste it into Discord or anywhere", true, "");
     }
 }
 

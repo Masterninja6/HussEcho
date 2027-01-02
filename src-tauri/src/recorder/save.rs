@@ -228,7 +228,11 @@ type PieceTime = (f64, f64, usize, Option<usize>);
 /// (falls back to plain "file" lines if a segment can't be read).
 pub(super) fn concat_list(segs: &[std::path::PathBuf]) -> ConcatList {
     let listed = segs.first().and_then(|p| p.parent()).map(listed_lengths).unwrap_or_default();
-    let read: Vec<Option<PieceTime>> = segs.iter().map(|p| ts_video_timing(p)).collect();
+    // (a few at a time: each is read from end to end)
+    let read: Vec<Option<PieceTime>> = std::thread::scope(|s| {
+        let parts: Vec<_> = segs.chunks(segs.len().div_ceil(4).max(1)).map(|v| (s.spawn(move || v.iter().map(|p| ts_video_timing(p)).collect::<Vec<_>>()), v)).collect();
+        parts.into_iter().flat_map(|(t, v)| t.join().unwrap_or_else(|_| vec![None; v.len()])).collect()
+    });
     let ts_video: Option<Vec<(u64, f64)>> = if segs.is_empty() { None } else {
         read.iter().map(|&x| x.and_then(|(_, vdur, _, n)| Some((n? as u64, vdur)))).collect()
     };
@@ -355,6 +359,52 @@ fn concat_list_plain(segs: &[std::path::PathBuf]) -> String {
     segs.iter().map(|p| format!("file '{}'\n", p.to_string_lossy().replace('\\', "/").replace('\'', "'\\''"))).collect()
 }
 
+/// the clip saved last, and when (unix seconds) its newest piece was closed
+static ENDED: std::sync::Mutex<Option<(String, f64)>> = std::sync::Mutex::new(None);
+/// When the saved clip `out` ends. It runs on after the key until its piece is whole, up to 2 s: a start counted back from the key is that much
+/// too early, and the keys and bookmarks came late in the picture
+pub fn clip_end(out: &str) -> Option<f64> {
+    ENDED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|e| e.0 == out).map(|e| e.1 - crate::keytrail::BEHIND)
+}
+
+/// A new clip's picture for the library, made from the buffer's first piece while the clip itself is still being put together: the same moment
+/// `thumb` takes from the clip (0.5 s), without waiting for it.
+struct Early {
+    at: PathBuf,
+    work: Option<std::thread::JoinHandle<bool>>,
+    other: AtomicBool,
+}
+impl Early {
+    fn start(buf: &std::path::Path, piece: &std::path::Path) -> Option<Early> {
+        let at = buf.join(format!("early_{}_{}.jpg", std::process::id(), JOIN_N.fetch_add(1, Ordering::Relaxed)));
+        let mut c = ffmpeg_save();
+        c.args(["-hide_banner", "-loglevel", "error", "-y", "-i"]).arg(piece)
+            .args(["-map", "0:v:0", "-ss", "0.5", "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4"]).arg(&at)
+            .stdout(Stdio::null()).stderr(Stdio::null());
+        let work = std::thread::Builder::new().name("clip picture".into()).spawn(move || c.status().is_ok_and(|s| s.success())).ok()?;
+        Some(Early { at, work: Some(work), other: AtomicBool::new(false) })
+    }
+    /// the clip starts with another piece after all
+    fn other(&self) {
+        self.other.store(true, Ordering::Relaxed);
+    }
+    /// The picture to its place; without one `thumb` makes it as ever
+    fn to(mut self, img: &std::path::Path) {
+        let made = self.work.take().is_some_and(|w| w.join().unwrap_or(false));
+        if !made || self.other.load(Ordering::Relaxed) || img.exists() || fs::metadata(&self.at).map_or(0, |m| m.len()) < 100 { return; }
+        let _ = img.parent().map(fs::create_dir_all);
+        // under its name only when it's whole
+        let tmp = img.with_extension("jpg.new");
+        if fs::copy(&self.at, &tmp).and_then(|_| fs::rename(&tmp, img)).is_err() { let _ = fs::remove_file(&tmp); }
+    }
+}
+impl Drop for Early {
+    fn drop(&mut self) {
+        if let Some(w) = self.work.take() { let _ = w.join(); }
+        let _ = fs::remove_file(&self.at);
+    }
+}
+
 impl Recorder {
     /// Save the last `seconds` (default: first hotkey's length).
     pub fn save(&self, seconds: Option<u32>) -> Result<String, String> {
@@ -421,7 +471,7 @@ impl Recorder {
         if self.is_recording() {
             let wait = Instant::now();
             while wait.elapsed() < Duration::from_millis(SEG as u64 * 1000 * 2 + 1500) {
-                std::thread::sleep(Duration::from_millis(100));
+                std::thread::sleep(Duration::from_millis(super::membuf::pause(&self.buf_dir)));
                 let now = list()?;
                 if now.last().map_or(false, |(_, p)| *p != live) {
                     segs = now;
@@ -492,8 +542,9 @@ impl Recorder {
         // (e.g. half overwritten by the buffer wrap) shouldn't lose the whole clip. (An audio track without
         // any data is handled inside join() with a silent track.)
         let (mut ok, mut refused) = (false, false);
-        #[cfg_attr(not(windows), allow(unused))]
         let mut ends = None; // when the newest piece in it was closed
+        // the library's picture, from the first piece while the rest is put together
+        let picture = (!test).then(|| Early::start(&self.buf_dir, &segs[start].1)).flatten();
         // (at last without anything from before a restart)
         'tries: for skip in (0..=3usize).chain((older > 3).then_some(older)) {
             for end in [segs.len(), segs.len().saturating_sub(1)] {
@@ -508,6 +559,7 @@ impl Recorder {
                 refused |= joined == Join::Refused;
                 if joined == Join::Worked {
                     if skip > 0 {
+                        if let Some(p) = &picture { p.other(); }
                         log_line(&format!("save: worked without the oldest {skip} segment(s)"));
                     }
                     ok = true;
@@ -529,10 +581,12 @@ impl Recorder {
         // clip was swept away an hour later as a leftover (15 Dec 2026)
         super::rename_patient(&out, &fin).map_err(|e| joinwhy::not_named(&cfg.clips_dir, &out, &e))?;
         let out = fin.to_string_lossy().to_string();
+        *ENDED.lock().unwrap_or_else(|e| e.into_inner()) = ends.map(|e| (out.clone(), e.as_secs_f64()));
         log_line(&format!("save: {seconds}s -> {out} in {:.1}s", t0.elapsed().as_secs_f32()));
         if test {
             return Ok(out);
         }
+        if let (Some(p), Some(stem)) = (picture, Path::new(&out).file_stem()) { p.to(&self.thumbs_dir().join(format!("{}.jpg", stem.to_string_lossy()))) }
         let picture = self.thumb(&out);
         if let Some(f) = super::WRITTEN.get() { f(&out) }
         log_line(&format!("save: in the library {:.1}s after the key", t0.elapsed().as_secs_f32()));

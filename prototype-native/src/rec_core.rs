@@ -559,6 +559,12 @@ fn open_maximized(a: &AppWindow) {
     });
 }
 
+/// the window is about to be maximized (firstshow.rs waits for that)
+#[cfg(windows)]
+pub fn maximizing() -> bool {
+    MAX_TIMER.with(|t| t.running())
+}
+
 /// Tray click / tray "Open Echo" / a 2nd launch (Start, search) / the show-hide key / an update: bring the window up,
 /// maximized (open_maximized).
 pub fn show_window(a: &AppWindow) {
@@ -978,7 +984,11 @@ pub fn hotkeys_paused(on: bool) {
 
 // ---------- actions (same as Echo's main.rs do_save / do_session / ...) ----------
 pub fn toast(title: &str, sub: &str, ok: bool) {
-    crate::popup::show(title, sub, ok, "");
+    card(crate::popup::Kind::Other, title, sub, ok);
+}
+/// one of the cards with a switch of its own in the settings
+pub(crate) fn card(kind: crate::popup::Kind, title: &str, sub: &str, ok: bool) {
+    crate::popup::show(kind, title, sub, ok, "");
 }
 
 
@@ -994,19 +1004,20 @@ pub fn do_save(seconds: Option<u32>) -> Result<String, String> {
     let secs = seconds.unwrap_or_else(|| cfg.hotkeys.first().map(|h| h.seconds).unwrap_or(30));
     // the finished card at once: a long clip takes seconds to save, and its card went and came back. If it fails, that gets its own card
     let ahead = rec.toast_ahead(secs);
-    crate::popup::show("Clip saved", &crate::notice::clip_line(ahead.0.as_deref(), secs as f64), true, &ahead.1);
+    crate::popup::show(crate::popup::Kind::Clip, "Clip saved", &crate::notice::clip_line(ahead.0.as_deref(), secs as f64), true, &ahead.1);
     let id = SAVE_ID.fetch_add(1, Ordering::Relaxed);
     push(Ev::Saving(id, secs, rec.save_target(secs)));
     let r = rec.save(seconds);
     match &r {
         Ok(p) => {
             let dur = rec.thumb(p).map(|t| t.duration).unwrap_or(secs as f64);
-            let start = pressed - dur;
+            let end = recorder::clip_end(p).unwrap_or(pressed);
+            let start = end - dur;
             let marks: Vec<Bookmark> = MARKS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|b| b.t >= start && b.t <= pressed).map(|b| Bookmark { t: ((b.t - start) * 100.0).round() / 100.0, k: b.k.clone(), l: b.l.clone() }).collect();
             if !marks.is_empty() {
                 rec.write_marks(p, &marks);
             }
-            crate::keys::write(p, start, pressed);
+            crate::keys::write(p, start, end);
             let name = std::path::Path::new(p).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
             let (game, icon) = recorder::toast_game(&name);
             // shorter than asked for (recording had just started), or another game after all
@@ -1044,7 +1055,7 @@ pub fn do_screenshot() -> Result<String, String> {
     recorder::play_sound(Sound::Shot, &cfg, false);
     let r = rec.screenshot();
     match &r {
-        Ok(_) => toast("Screenshot saved", "Clips folder › Screenshots", true),
+        Ok(_) => card(crate::popup::Kind::Shot, "Screenshot saved", "Clips folder › Screenshots", true),
         Err(e) => {
             recorder::play_sound(Sound::Failed, &cfg, false);
             toast("Screenshot failed", e, false);
@@ -1130,7 +1141,7 @@ pub fn session_for(game: &str) -> Result<Option<String>, String> {
         return Err(recstart::CALLED_OFF.into());
     }
     let r = if rec.session_secs().is_some() {
-        toast("Saving recording…", "One moment", true);
+        card(crate::popup::Kind::RecEnd, "Saving recording…", "One moment", true);
         let id = SAVE_ID.fetch_add(1, Ordering::Relaxed);
         let r = crate::saveprog::stop(rec, id).map(Some);
         match &r {
@@ -1138,7 +1149,7 @@ pub fn session_for(game: &str) -> Result<Option<String>, String> {
                 let _ = rec.thumb(p);
                 recorder::play_sound(Sound::Mark, &cfg, false);
                 crate::gamecheck::clip_saved(&cfg.cloud_upload);
-                toast("Recording saved", &std::path::Path::new(p).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(), true);
+                card(crate::popup::Kind::RecEnd, "Recording saved", &std::path::Path::new(p).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(), true);
             }
             Err(e) => toast("Recording failed", e, false),
             _ => {}
@@ -1154,11 +1165,11 @@ pub fn session_for(game: &str) -> Result<Option<String>, String> {
             Ok(_) => {
                 recorder::play_sound(Sound::Mark, &cfg, false);
                 if !game.is_empty() {
-                    toast("Recording", &crate::autorec::why(game), true);
+                    card(crate::popup::Kind::RecOn, "Recording", &crate::autorec::why(game), true);
                 } else if recorder::REC_MODE.load(Ordering::Relaxed) {
-                    toast("Recording", "With the Recording settings - press the key again (or Stop in Echo) to save it", true);
+                    card(crate::popup::Kind::RecOn, "Recording", "With the Recording settings - press the key again (or Stop in Echo) to save it", true);
                 } else {
-                    toast("Recording", "Press the key again (or Stop in Echo) to save it", true);
+                    card(crate::popup::Kind::RecOn, "Recording", "Press the key again (or Stop in Echo) to save it", true);
                 }
             }
             Err(e) if e == recstart::CALLED_OFF => return r, // the second press made its sound already

@@ -53,14 +53,14 @@ fn check() {
     let w = warning(&drive_name(&bs, "The replay buffer's drive"), buf_free + there, need, save_need(secs, cfg.bitrate_mbps, tracks), other, &drive_name(&cs, "The drive with your clips"))
         .unwrap_or_default();
     if recorder_drive_stops(&cfg, buffer_need(secs, cfg.bitrate_mbps, tracks, &cfg.codec)) {
-        crate::popup::show("Your drive keeps stopping for seconds", "Settings › Quality: keep the replay buffer in memory", false, "");
+        crate::popup::show(crate::popup::Kind::Other, "Your drive keeps stopping for seconds", "Settings › Quality: keep the replay buffer in memory", false, "");
     }
     let old = std::mem::replace(&mut *WARN.lock().unwrap_or_else(|e| e.into_inner()), w.clone());
     if old != w {
         echo_core::recorder::log_line(&format!("disk: {}", if w.is_empty() { "enough room again".to_string() } else { w.clone() }));
         if !w.is_empty() {
             // once when it starts - the status card keeps saying it (the popup stays away from exclusive fullscreen games)
-            crate::popup::show("Running out of space", &headline(&w), false, "");
+            crate::popup::show(crate::popup::Kind::Other, "Running out of space", &headline(&w), false, "");
         }
     }
 }

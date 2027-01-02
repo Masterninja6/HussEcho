@@ -699,6 +699,8 @@ fn open_with(a: &AppWindow, p: &Rc<RefCell<Player>>, idx: usize, play: &Rc<dyn F
         a.global::<crate::Play>().set_zoomed(false);
         crate::pl_zoom::reset(p.borrow().mpv.as_ref());
     }
+    // from the library too: the player draws its keys no more, the edit has its own
+    crate::pl_keys::alone(a);
     // ffprobe (the clip + a saved project's other files) runs on a worker, the editor opens when
     // it's back (a second open meanwhile is ignored)
     if OPENING.with(|o| o.replace(true)) {

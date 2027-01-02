@@ -10,7 +10,6 @@ export global MyCam {
     in-out property <int> border;       // 0 = none, 1 = thin, 2 = thick
     in-out property <int> colour;       // of the border, as in the list below (-1 = another one)
     in-out property <bool> cut;         // only you, without the room behind you
-    in-out property <bool> can-cut;     // that is made already
     in-out property <float> cutting: -1; // it is being made: 0..1
     // the mouse on the video, 0..1 of it. hover says what is under it: 0 = nothing, 1 = the camera, 2 and 3 = a corner of it
     callback hover(float, float) -> int;
@@ -25,7 +24,7 @@ export global MyCam {
     callback act(string);
 }
 
-component Words inherits Text {
+export component Words inherits Text {
     font-size: T.fs-s;
     color: T.text;
     vertical-alignment: center;
@@ -33,7 +32,7 @@ component Words inherits Text {
 }
 
 // one of a few: the picked one is lit
-component Pick inherits Rectangle {
+export component Pick inherits Rectangle {
     in property <bool> on;
     in property <string> text;
     callback picked;
@@ -74,7 +73,7 @@ component CamMenu inherits MenuIn {
             color: T.muted;
             wrap: word-wrap;
         }
-        if MyCam.on && !(MyCam.cut && MyCam.can-cut): VerticalLayout {
+        if MyCam.on: VerticalLayout {
             spacing: 6px;
             Words { text: Tr.t("Shape"); color: T.muted; }
             HorizontalLayout {

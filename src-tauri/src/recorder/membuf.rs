@@ -492,6 +492,11 @@ pub(super) fn files(dir: &Path, segs: Vec<(SystemTime, PathBuf)>) -> Result<(Vec
     files_at(dir, segs, dir)
 }
 
+/// How long to wait between two looks for a finished piece (ms): asking the memory costs nothing, a folder a little
+pub(super) fn pause(dir: &Path) -> u64 {
+    if of(dir).is_some() { 10 } else { 40 }
+}
+
 /// ... in a folder inside `place`
 pub(super) fn files_at(dir: &Path, segs: Vec<(SystemTime, PathBuf)>, place: &Path) -> Result<(Vec<(SystemTime, PathBuf)>, Written), String> {
     static N: AtomicUsize = AtomicUsize::new(0);
@@ -503,9 +508,9 @@ pub(super) fn files_at(dir: &Path, segs: Vec<(SystemTime, PathBuf)>, place: &Pat
     let written = Written(Some(to.clone()));
     // the join looks for the pieces' lengths next to the first one
     let _ = std::fs::copy(dir.join(super::save::PIECE_LIST), to.join(super::save::PIECE_LIST));
-    let mut out = Vec::with_capacity(segs.len());
-    for (t, path) in segs {
-        let Some(p) = held.get(&path) else { continue }; // overwritten since: too old for this clip
+    // one piece to the folder; None = it isn't there any more
+    let one = |(t, path): (SystemTime, PathBuf)| -> Result<Option<(SystemTime, PathBuf)>, String> {
+        let Some(p) = held.get(&path) else { return Ok(None) }; // overwritten since: too old for this clip
         let name = path.file_name().unwrap_or_default();
         let at = to.join(name);
         match &p.data {
@@ -519,14 +524,23 @@ pub(super) fn files_at(dir: &Path, segs: Vec<(SystemTime, PathBuf)>, place: &Pat
                 if std::fs::hard_link(&path, &at).is_err() {
                     match std::fs::copy(&path, &at) {
                         // gone since: 2 seconds are missing, the rest of the clip is there
-                        Err(_) if !path.exists() => continue,
+                        Err(_) if !path.exists() => return Ok(None),
                         r => r.map_err(bad)?,
                     };
                 }
             }
         }
-        out.push((t, at));
-    }
+        Ok(Some((t, at)))
+    };
+    // four at a time: a minute of a game is a few hundred MB
+    let mut out = Vec::with_capacity(segs.len());
+    let part = segs.len().div_ceil(4).max(1);
+    let made: Vec<Vec<_>> = std::thread::scope(|s| {
+        let parts: Vec<_> = segs.chunks(part).map(|v| (s.spawn(move || v.iter().cloned().map(one).collect::<Vec<_>>()), v)).collect();
+        // (a thread that broke off: its pieces once more, here)
+        parts.into_iter().map(|(t, v)| t.join().unwrap_or_else(|_| v.iter().cloned().map(one).collect())).collect()
+    });
+    for p in made.into_iter().flatten() { out.extend(p?); }
     Ok((out, written))
 }
 

@@ -27,6 +27,9 @@ Game, voice chat, browser, music and your mic are recorded separately, so you ca
 ### Your camera on your clips
 Switch it on with **Shift + F8** or in the recording menu, and your camera is saved with each clip as its own picture. Drag it where you want afterwards, make it bigger or smaller, pick a shape and a border, remove your background, or take it off again. It is off every time HussEcho starts, until you switch it on.
 
+### Your keys on your clips
+See which keys you pressed while you watch a clip. Drag them where you want, change their size, or save a copy with them in the picture for your friends. Only game keys (W A S D, Space, Shift, 1-5, the mouse buttons and a few more) are noted, only while a game is in front and its chat is closed, and they stay on your PC with the clip. Switch it off in **Settings > Hotkeys > Show keys on clips**.
+
 ### Home shows what's new
 Your new clips, edits you left half done, clips from this day in earlier years, and your games. Don't want it? Switch it off and HussEcho opens with your library.
 
@@ -38,7 +41,7 @@ Flat, Glass or Light, in your own colours, with your own picture behind it if yo
 ![Appearance: theme, colours, buttons and corners](docs/pictures/look.png)
 
 ### Editor built in
-Trim, cut out parts, add text and captions, join clips into one video, or make a GIF.
+Trim, cut out parts (most trims take under a second), add text and captions, join clips into one video, or make a GIF.
 
 ![Picking clips for a new edit](docs/pictures/editor.png)
 
@@ -58,7 +61,7 @@ Trim, cut out parts, add text and captions, join clips into one video, or make a
 
 ## Credits and licence
 
-HussEcho is Huss's own version of **[Echo](https://github.com/Resister0/echoclip)**, the open-source clip recorder by its original makers, who did most of the work here. It is based on Echo 2.0.68 and changed in December 2026. It isn't made or supported by them, so please don't send them HussEcho problems. Their readme is in [README-ECHO.md](README-ECHO.md).
+HussEcho is Huss's own version of **[Echo](https://github.com/Resister0/echoclip)**, the open-source clip recorder by its original makers, who did most of the work here. It is based on Echo 2.0.68 and changed since December 2026. It isn't made or supported by them, so please don't send them HussEcho problems. Their readme is in [README-ECHO.md](README-ECHO.md).
 
 What's different: clips with every monitor, quality per monitor, a new look and name, a folder as the cloud, many fixes ([FIXLOG.md](FIXLOG.md)), and everything that talks to the original's servers is switched off (accounts, Community, share links, statistics).
 

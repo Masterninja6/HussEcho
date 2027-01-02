@@ -581,6 +581,11 @@ impl Mpv {
                 // keep the video output between files: prev/next swaps pictures directly (no re-init = no black), and
                 // after "stop" the window holds plain black instead of the last clip
                 m.set_option("force-window", "yes");
+                // what the graphics card needs for drawing is kept between starts: making it again held up the first clip for 0.1 s
+                let kept = echo_core::settings::data_dir().join("player-cache");
+                if std::fs::create_dir_all(&kept).is_ok() {
+                    m.set_option("gpu-shader-cache-dir", &kept.to_string_lossy());
+                }
             }
             None => {
                 m.set_option("vo", "libmpv");

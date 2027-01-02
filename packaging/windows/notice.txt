@@ -3,7 +3,7 @@ HussEcho - records the last moments of your games and saves them as clips.
 HussEcho is Huss's own version of the free, open-source clip recorder Echo (https://github.com/Resister0/echoclip). It is not made or supported by the makers of Echo.
 
 PRIVACY
-Your clips and settings stay on this PC. HussEcho sends nothing to the original app's servers and has no accounts and no tracking. It asks GitHub every few hours if there is a new version. Your camera is off until you switch it on, and its picture stays on this PC too. Removing your background is done on this PC; the first time, it downloads one file (14 MB) from GitHub for that. Clips are only copied somewhere else if you connect a cloud or folder of your own.
+Your clips and settings stay on this PC. HussEcho sends nothing to the original app's servers and has no accounts and no tracking. It asks GitHub every few hours if there is a new version. Your camera is off until you switch it on, and its picture stays on this PC too. Removing your background is done on this PC; the first time, it downloads one file (14 MB) from GitHub for that. To show your keys on a clip, it notes the game keys and mouse buttons you press (not what you write) while a game is in front and its chat is closed; they stay with the clip on this PC, and you can switch this off in Settings > Hotkeys. Clips are only copied somewhere else if you connect a cloud or folder of your own.
 
 LICENCE
 Free software under the GNU General Public License, version 3 or later. You may use, share and change it under that licence. It comes with NO WARRANTY. The full text is in LICENSE.txt in the install folder.

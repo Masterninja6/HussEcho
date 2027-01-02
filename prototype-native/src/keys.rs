@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 /// one note from the file: seconds into the clip, key id, down
 pub type Ev = (f32, u8, bool);
 
+/// how many keys there are (keytrail::NAMES)
+pub const COUNT: usize = keytrail::NAMES.len();
+
 /// a key let go fades out over this long in "Only what's pressed"
 pub const FADE: f32 = 0.45;
 /// "With a trail" shows the last 1.5 s
@@ -28,9 +31,16 @@ pub fn front(running: Option<&str>) {
     if !keytrail::ON.load(std::sync::atomic::Ordering::Relaxed) { return keytrail::set_front(None); }
     #[cfg(windows)]
     let found = {
+        use std::sync::atomic::Ordering::Relaxed;
         let _ = running;
+        let before = echo_core::winutil::foreground_hwnd();
         let g = echo_core::recorder::detect_game();
-        if g.is_some() { keytrail::HWND.store(echo_core::winutil::foreground_hwnd(), std::sync::atomic::Ordering::Relaxed); }
+        let now = echo_core::winutil::foreground_hwnd();
+        // the window changed during the look: nobody knows which one the answer is about, the next look does
+        if now != before { return; }
+        if g.is_some() { keytrail::HWND.store(now, Relaxed); }
+        let known = keytrail::HWND.load(Relaxed);
+        if g.is_none() && keytrail::FRONT.load(Relaxed) && now != known && echo_core::winutil::window_alive(known) { return keytrail::away(); }
         g
     };
     #[cfg(target_os = "linux")]
@@ -60,6 +70,14 @@ pub fn write(clip: &str, start: f64, end: f64) {
     keytrail::write(clip, &crate::library::find_clips_dir().join(".thumbs"), start, end);
 }
 
+/// a clip's keys written down anew: one made from another clip (pl_keys.rs)
+pub fn save(clip: &Path, thumbs: &Path, ev: &[Ev]) {
+    let Some(f) = file(clip, thumbs) else { return };
+    let rows: Vec<serde_json::Value> = ev.iter().filter_map(|e| Some(serde_json::json!([((e.0 as f64) * 1000.0).round() / 1000.0, keytrail::NAMES.get(e.1 as usize)?, e.2 as u8]))).collect();
+    let _ = std::fs::create_dir_all(thumbs);
+    let _ = std::fs::write(f, serde_json::json!({ "v": 1, "keys": rows }).to_string());
+}
+
 /// a clip's keys, for the player; none when it has no file or the file isn't one I know
 pub fn read(clip: &Path, thumbs: &Path) -> Vec<Ev> {
     let Some(s) = file(clip, thumbs).and_then(|f| std::fs::read_to_string(f).ok()) else { return vec![] };
@@ -78,17 +96,17 @@ pub fn parse(s: &str) -> Vec<Ev> {
 }
 
 /// at `t` (seconds into the clip): per key id, 1 = down, then down to 0 over FADE once let go; and when it last went down
-pub fn state_at(ev: &[Ev], t: f32) -> ([f32; 21], [f32; 21]) {
-    let mut a = [0f32; 21];
-    let mut since = [f32::MAX; 21];
-    let mut down_at = [f32::NAN; 21];
-    let mut up_at = [f32::NAN; 21];
+pub fn state_at(ev: &[Ev], t: f32) -> ([f32; COUNT], [f32; COUNT]) {
+    let mut a = [0f32; COUNT];
+    let mut since = [f32::MAX; COUNT];
+    let mut down_at = [f32::NAN; COUNT];
+    let mut up_at = [f32::NAN; COUNT];
     for e in ev.iter().take_while(|e| e.0 <= t) {
         let i = e.1 as usize;
-        if i >= 21 { continue; }
+        if i >= COUNT { continue; }
         if e.2 { down_at[i] = e.0; up_at[i] = f32::NAN; } else { up_at[i] = e.0; }
     }
-    for i in 0..21 {
+    for i in 0..COUNT {
         if down_at[i].is_nan() { continue; }
         a[i] = if up_at[i].is_nan() { 1.0 } else { (1.0 - (t - up_at[i]) / FADE).clamp(0.0, 0.98) };
         since[i] = down_at[i];
@@ -97,8 +115,8 @@ pub fn state_at(ev: &[Ev], t: f32) -> ([f32; 21], [f32; 21]) {
 }
 
 /// "Only what's pressed": the keys to show, oldest press first
-pub fn shown(a: &[f32; 21], since: &[f32; 21]) -> Vec<(u8, f32)> {
-    let mut v: Vec<(u8, f32)> = (0..21u8).filter(|i| a[*i as usize] > 0.0).map(|i| (i, a[i as usize])).collect();
+pub fn shown(a: &[f32; COUNT], since: &[f32; COUNT]) -> Vec<(u8, f32)> {
+    let mut v: Vec<(u8, f32)> = (0..COUNT as u8).filter(|i| a[*i as usize] > 0.0).map(|i| (i, a[i as usize])).collect();
     v.sort_by(|x, y| since[x.0 as usize].total_cmp(&since[y.0 as usize]));
     v
 }

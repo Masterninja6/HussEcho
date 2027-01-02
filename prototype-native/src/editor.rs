@@ -294,6 +294,8 @@ pub enum Drag {
     Frame { v0: f64, x0: f64, pushed: bool },
     /// the webcam's box (ed_cam.rs): (0, 0) = moved, else the edges that follow the mouse
     Cam { edge: (i8, i8), orig: crate::ed_cam::Cam, x0: f64, y0: f64, pushed: bool },
+    /// the keys on the picture: moved, or a corner = their size
+    Keys { grab: crate::pl_keys::Drag, pushed: bool },
     /// a box on the video: moved by the drag distance
     BoxMove { i: usize, x0: f64, y0: f64, bx0: f64, by0: f64, pushed: bool },
     /// a box's corner: the opposite corner stays put

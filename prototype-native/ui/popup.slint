@@ -10,32 +10,37 @@ export struct PopNote {
     wraps: bool,   // a sentence: all of it is shown, on up to three lines
     icon: image,
     has-icon: bool,
+    glyph: int,    // the drawn picture: 0 tick, 1 camera, 2 the recording's dot, 3 its square
     pic: int,      // which picture it is: the same number = the same picture
 }
 
 // The square with the tick, the cross or the game's icon
 component Badge inherits Rectangle {
     in property <PopNote> n;
-    in property <color> grad-a;
-    in property <color> grad-b;
     width: 34px;
     height: 34px;
     border-radius: T.r-m;
-    background: root.n.has-icon ? #ffffff14 : root.n.ok ? root.grad-a : #fb5c7c;
+    background: root.n.has-icon ? T.text.with-alpha(0.08) : !root.n.ok || root.n.glyph == 2 ? T.bad : T.accent;
     if root.n.has-icon: Image {
         width: 30px;
         height: 30px;
         source: root.n.icon;
         image-fit: contain;
     }
-    if !root.n.has-icon: Path {
+    if !root.n.has-icon && root.n.ok && root.n.glyph >= 2: Rectangle {
+        width: 12px;
+        height: 12px;
+        border-radius: root.n.glyph == 2 ? 6px : 3px;
+        background: root.n.glyph == 2 ? white : T.on-accent;
+    }
+    if !root.n.has-icon && !(root.n.ok && root.n.glyph >= 2): Path {
         width: 18px;
         height: 18px;
         viewbox-width: 24;
         viewbox-height: 24;
-        commands: root.n.ok ? "M5 12.5l4.5 4.5L19 7.5" : "M7 7l10 10M17 7L7 17";
-        stroke: white;
-        stroke-width: 2.4px;
+        commands: root.n.ok && root.n.glyph == 1 ? "M4 8h3.5l1.5-2.5h6L16.5 8H20a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1zM15.5 13a3.5 3.5 0 1 1-7 0a3.5 3.5 0 1 1 7 0z" : root.n.ok ? "M5 12.5l4.5 4.5L19 7.5" : "M7 7l10 10M17 7L7 17";
+        stroke: root.n.ok ? T.on-accent : white;
+        stroke-width: root.n.ok && root.n.glyph == 1 ? 2px : 2.4px;
         stroke-line-cap: round;
         stroke-line-join: round;
     }
@@ -47,15 +52,15 @@ component Badge inherits Rectangle {
         height: 17px;
         border-radius: self.height / 2;
         border-width: 2px;
-        border-color: #141418;
-        background: root.grad-a;
+        border-color: T.panel;
+        background: T.accent;
         Path {
             width: 10px;
             height: 10px;
             viewbox-width: 24;
             viewbox-height: 24;
             commands: "M5 12.5l4.5 4.5L19 7.5";
-            stroke: white;
+            stroke: T.on-accent;
             stroke-width: 3.2px;
             stroke-line-cap: round;
             stroke-line-join: round;
@@ -82,7 +87,7 @@ component Words inherits Rectangle {
         text: Tr.t(root.n.head);
         font-size: T.fs-m;
         font-weight: 600;
-        color: #f5f5f7;
+        color: T.text;
         overflow: elide;
         font-family: Tr.font;
     }
@@ -94,7 +99,7 @@ component Words inherits Rectangle {
         height: min(self.preferred-height, 48px);
         text: Tr.t(root.n.sub);
         font-size: T.fs-s;
-        color: root.n.ok ? #a0a0ab : #c4c4cc;
+        color: root.n.ok ? T.text.with-alpha(T.glass ? 0.72 : 0.62) : T.text.with-alpha(0.8);
         wrap: root.n.wraps ? word-wrap : no-wrap;
         overflow: elide;
         font-family: Tr.font;
@@ -116,8 +121,6 @@ export component PopupWin inherits Window {
     in property <bool> motion: true;
     // the card is up: a new message glides to its size. Off while it's hidden, it opens at the right size
     in property <bool> glide;
-    in property <color> grad-a: #8b6cff;
-    in property <color> grad-b: #4f7bff;
     // fade in + the content slides in from the right. The card itself stays put: popup.rs
     // clips the window to the card's rounded shape (SetWindowRgn), so nothing may be drawn outside it.
     in-out property <bool> on;
@@ -146,7 +149,8 @@ export component PopupWin inherits Window {
         animate opacity { duration: 200ms; enabled: root.motion; }
         border-radius: T.r-l;
         clip: true;
-        background: #141418f2;
+        // Glass: the game comes through a little (no blur: Windows can't blur what's behind a window cut to a shape). Flat: a solid card
+        background: T.glass ? T.panel.with-alpha(0.86) : T.panel;
         inner := Rectangle {
             x: root.on ? 0px : 14px;
             width: parent.width;
@@ -162,15 +166,11 @@ export component PopupWin inherits Window {
                 property <bool> fade: root.motion && root.glide && (root.a.pic != root.b.pic || root.a.ok != root.b.ok);
                 Badge {
                     n: root.a;
-                    grad-a: root.grad-a;
-                    grad-b: root.grad-b;
                     opacity: root.second ? 0 : 1;
                     animate opacity { duration: root.second ? 80ms : 140ms; delay: root.second ? 0ms : 80ms; enabled: parent.fade; }
                 }
                 Badge {
                     n: root.b;
-                    grad-a: root.grad-a;
-                    grad-b: root.grad-b;
                     opacity: root.second ? 1 : 0;
                     animate opacity { duration: root.second ? 140ms : 80ms; delay: root.second ? 80ms : 0ms; enabled: parent.fade; }
                 }
@@ -194,7 +194,7 @@ export component PopupWin inherits Window {
         Rectangle {
             border-radius: T.r-l;
             border-width: 1phx;
-            border-color: #ffffff1c;
+            border-color: T.glass ? T.rim : T.line;
         }
     }
 }

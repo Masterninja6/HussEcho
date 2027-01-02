@@ -98,7 +98,12 @@ impl Store {
     }
 
     pub(super) fn notify_page(&self) -> Page {
-        let show = vec![self.sw("show_overlay", "In-game popup", if cfg!(windows) { "Show a small \"Clip saved\" over borderless and windowed games. In full screen you only hear the sound." } else { "Show a small \"Clip saved\" over borderless and windowed games." })];
+        let mut show = vec![self.sw("show_overlay", "In-game popup", if cfg!(windows) { "Show a small \"Clip saved\" over borderless and windowed games. In full screen you only hear the sound." } else { "Show a small \"Clip saved\" over borderless and windowed games." })];
+        if self.b("show_overlay") {
+            show.push(self.sw("popup_clip", "Popup for clips", ""));
+            show.push(self.sw("popup_shot", "Popup for screenshots", ""));
+            show.push(self.sw("popup_rec", "Popup for recordings", "When one starts and when it's saved. If something goes wrong, you always see it."));
+        }
         let files = self.v.get("sound_files").and_then(|x| x.as_object()).cloned().unwrap_or_default();
         // a sound: which one it is (the built-in one, or a .wav of your own), hear it, on or off
         let snd = |key: &str, label: &str, sub: &str, ev: &str| {

@@ -162,10 +162,11 @@ fn edit_spots(all: &[&Clip]) -> HashMap<usize, (SystemTime, SystemTime)> {
         .collect()
 }
 
-pub fn scan(root: &Path) -> Vec<Clip> {
+/// `known` = what the last start knew (libindex.rs): a clip that is still the same file keeps its length, and its own little file isn't read
+pub fn scan_with(root: &Path, known: &HashMap<String, crate::libindex::Seen>) -> Vec<Clip> {
     let thumbs = root.join(".thumbs");
     let mut out = vec![];
-    fn walk(dir: &Path, rel: &str, depth: u32, thumbs: &Path, out: &mut Vec<Clip>) {
+    fn walk(dir: &Path, rel: &str, depth: u32, out: &mut Vec<(PathBuf, String, std::fs::Metadata)>) {
         let Ok(rd) = std::fs::read_dir(dir) else { return };
         for e in rd.flatten() {
             let p = e.path();
@@ -177,7 +178,7 @@ pub fn scan(root: &Path) -> Vec<Clip> {
             if md.is_dir() {
                 if depth < 5 {
                     let r = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
-                    walk(&p, &r, depth + 1, thumbs, out);
+                    walk(&p, &r, depth + 1, out);
                 }
                 continue;
             }
@@ -185,12 +186,32 @@ pub fn scan(root: &Path) -> Vec<Clip> {
             if !matches!(ext.as_str(), "mp4" | "mkv" | "mov" | "webm") {
                 continue;
             }
-            if let Some(c) = make_clip(&p, rel, thumbs, &md) {
-                out.push(c);
-            }
+            out.push((p, rel.to_string(), md));
         }
     }
-    walk(root, "", 0, &thumbs, &mut out);
+    walk(root, "", 0, &mut out);
+    // (several at once: a hard disk sorts what it is asked for together)
+    let part = out.len().div_ceil(8).max(50);
+    let mut out: Vec<Clip> = std::thread::scope(|s| {
+        let all: Vec<_> = out
+            .chunks(part)
+            .map(|v| {
+                let thumbs = &thumbs;
+                s.spawn(move || {
+                    v.iter()
+                        .filter_map(|(p, rel, md)| {
+                            let (size, mtime) = (md.len(), md.modified().unwrap_or(SystemTime::UNIX_EPOCH));
+                            match known.get(&crate::libindex::rel_of(rel, p)) {
+                                Some(&(s, t, Some(d))) if s == size && t == crate::libindex::ns(mtime) => clip_of(p, rel, thumbs, size, mtime, Some(d)),
+                                _ => make_clip(p, rel, thumbs, md),
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        all.into_iter().flat_map(|t| t.join().unwrap_or_default()).collect()
+    });
     out.sort_by(|a, b| b.mtime.cmp(&a.mtime));
     out
 }
@@ -198,6 +219,12 @@ pub fn scan(root: &Path) -> Vec<Clip> {
 fn make_clip(p: &Path, rel: &str, thumbs: &Path, md: &std::fs::Metadata) -> Option<Clip> {
     let stem = p.file_stem()?.to_string_lossy().to_string();
     let dur = std::fs::read_to_string(thumbs.join(format!("{stem}.dur"))).ok().and_then(|s| s.trim().parse().ok());
+    clip_of(p, rel, thumbs, md.len(), md.modified().unwrap_or(SystemTime::UNIX_EPOCH), dur)
+}
+
+/// a clip from what is known of its file already; nothing is read
+pub fn clip_of(p: &Path, rel: &str, thumbs: &Path, size: u64, mtime: SystemTime, dur: Option<f64>) -> Option<Clip> {
+    let stem = p.file_stem()?.to_string_lossy().to_string();
     let dated = date_at(&stem);
     let game = if !rel.is_empty() {
         rel.to_string()
@@ -207,7 +234,6 @@ fn make_clip(p: &Path, rel: &str, thumbs: &Path, md: &std::fs::Metadata) -> Opti
             _ => String::new(),
         }
     };
-    let mtime = md.modified().unwrap_or(SystemTime::UNIX_EPOCH);
     Some(Clip {
         shown: shown_name(&stem),
         edited: is_edited(&stem),
@@ -222,7 +248,7 @@ fn make_clip(p: &Path, rel: &str, thumbs: &Path, md: &std::fs::Metadata) -> Opti
         game,
         secs: mtime.duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0),
         mtime,
-        size: md.len(),
+        size,
         dur,
         path: p.to_path_buf(),
     })
@@ -975,12 +1001,35 @@ impl LibModel {
     pub fn set_loading(&self, on: bool) {
         self.loading.set(on);
     }
-    /// the clips the first read found (on a worker); ones the library got meanwhile stay
-    pub fn load_scanned(&self, clips: Vec<Clip>) {
+    /// The library was up from the list of the last time (libindex.rs), and this is what the clips folder really holds. A clip keeps its
+    /// number, the player may have it open by now. True = something was different.
+    pub fn settle(&self, clips: Vec<Clip>) -> bool {
         self.loading.set(false);
-        let known = self.known_paths();
-        let mut a = self.all.borrow_mut();
-        a.extend(clips.into_iter().filter(|c| !known.contains(&c.path)).map(Rc::new));
+        let mut all = self.all.borrow_mut();
+        let at: HashMap<PathBuf, usize> = all.iter().enumerate().map(|(i, c)| (c.path.clone(), i)).collect();
+        let mut seen = vec![false; all.len()];
+        let mut changed = false;
+        for c in clips {
+            let Some(&i) = at.get(&c.path) else {
+                all.push(Rc::new(c));
+                changed = true;
+                continue;
+            };
+            seen[i] = true;
+            let old = &all[i];
+            if old.size != c.size || old.mtime != c.mtime || old.dur != c.dur || old.gone.get() || old.cloud.is_some() {
+                all[i] = Rc::new(c);
+                changed = true;
+            }
+        }
+        // (one that Echo made itself since the folder was read is there)
+        for (i, _) in seen.iter().enumerate().filter(|(_, s)| !**s) {
+            if all[i].cloud.is_none() && !all[i].gone.get() && !all[i].path.exists() {
+                all[i].gone.set(true);
+                changed = true;
+            }
+        }
+        changed
     }
     /// the library follows a `disk_scan` (made on a worker). The scan is a moment old, so a clip
     /// file only flips (gone <-> here) when the disk still agrees now - what Echo did itself meanwhile wins.
@@ -2179,6 +2228,7 @@ impl LibModel {
         let r = self.rename_clip_inner(idx, name, new);
         crate::pl_cuts::sound::renamed(&from, &self.clip(idx).path);
         crate::pl_mons::renamed(&from, &self.clip(idx).path);
+        crate::pl_keys::renamed(&from, &self.clip(idx).path);
         if let (Ok(_), Some(o)) = (&r, follow) {
             let n = crate::cloud::rel_of(&self.clip(idx));
             if n != o {

@@ -10,6 +10,7 @@ mod flags; // what the server switched on or off
 mod markkind; // which icon a mark gets
 mod engine; // 23 Dec 2026: femtovg or Skia draws Echo
 mod engback;
+mod firstshow; // no white flash when the window opens
 mod pcid; // 10 Dec 2026: the random install number for the update check's count
 mod menufade; // 23 Dec 2026: a closed menu fades out
 mod motion; // 8 Dec 2026: Settings > Appearance > Animations
@@ -40,12 +41,17 @@ mod foldnav; // folders in the sidebar that open and close
 mod drafts; // edits that save themselves
 mod foxmark; // the logo at the top left, in the theme's colours
 mod clipsdir;
+mod cardpics;
+mod startmark;
+mod libindex;
 mod cloudtext;
 mod edmath;
 pub use folders::{open_folder, show_in_folder};
 mod gamecheck;
 mod lib_bar; // the clips list's scrollbar
 mod ed_keys; // keys on clips in the editor and its exports
+mod keydraw; // the keys as drawings, the same in the player, the editor and what is saved
+mod pl_keys; // the keys in the player: drag them, size them, hide them, save a copy with them
 mod ed_cam; mod ed_place; mod ed_vertical; // 9:16: the webcam from the clip's picture on top, and the side panel's part
 mod ed_montage; // Quick montage: a few seconds of each picked clip
 mod ed_boxes; // 16 Dec 2026: the export's blur boxes go before the zoom, as the preview
@@ -136,6 +142,7 @@ mod pl_sticker;
 mod pl_actions; mod clip_work;
 mod ed_sound; // how loud a clip's tracks are, kept
 mod trim_join; // a trim between two keyframes, quick and with nothing left over
+mod trim_fast; // ... and the whole save in one go, without ffmpeg for what stays as it is
 mod pl_cuts; // 9 Nov: cut out parts on the player's strip (Shift+drag, X)
 mod speed; // 2 Dec 2026: the SPEED menu's ticks and typed values
 mod pl_clock;
@@ -145,6 +152,8 @@ mod gpumem; // 12 Nov 2026: Echo's graphics-card memory for those numbers (Windo
 mod game_sync; // 12 Nov 2026: cloud-games - game folders + icons with clips in Echo Cloud show on every PC of the account
 mod clip_thumbs; // 12 Nov 2026: cloud-only clips show their real card picture (kept on the Echo Cloud account)
 mod specs; // 10 Nov: the PC's hardware model names + recording settings, sent with those numbers
+#[cfg(test)]
+mod speedtest;
 mod hover_vid; // 9 Nov: card hover preview = the real clip (was a flipbook)
 mod discord; // 9 Nov: Echo's Discord status ("Playing Echo")
 mod gamepic; // 26 Dec: the game's icon in it
@@ -466,6 +475,8 @@ struct Player {
     kill: bool,
     /// a clip is waiting and mpv must start: the frame that shows the page goes out first, mpv starts on the next one
     start_wait: bool,
+    /// the window came to the front: mpv starts now, so the first clip finds it ready (1 Jan 2027: that clip waited 0.3 s for it)
+    warm: bool,
     closed_at: Option<Instant>,
     frames: u32,
     fps_at: Instant,
@@ -792,6 +803,7 @@ fn unhandled(what: &str) {
 }
 
 fn main() {
+    startmark::begin();
     #[cfg(target_os = "linux")]
     linux::answer_selftest(); // before early_env (linux.rs)
     if goodbye::wanted() {
@@ -816,7 +828,9 @@ fn main() {
         return; // ECHO_POPUP_TEST=1: only the in-game popup, nothing else (popup.rs)
     }
     updrun::use_ready(); // "Done" was clicked after an update: this start is the one that uses it
+    startmark::mark("before the window");
     let app = AppWindow::new().expect("window");
+    startmark::mark("window");
     i18n::set_lang(&i18n::saved_lang());
     i18n::hook_app(&app);
     uiscale::install(&app); // 1080p vs 1440p: same size on every screen (before the window is shown)
@@ -863,6 +877,7 @@ fn main() {
     }
     UI.with(|u| *u.borrow_mut() = Some(app.as_weak()));
 
+    startmark::mark("language, size");
     // ---------- library ----------
     let clips_dir = library::find_clips_dir();
     let t0 = Instant::now();
@@ -870,68 +885,14 @@ fn main() {
     let (clips, late_scan) = bgwork::scan_start(&clips_dir, Duration::from_millis(200));
     let scan_ms = t0.elapsed().as_millis();
     let (tx, rx) = std::sync::mpsc::channel::<(usize, PathBuf, Option<PathBuf>)>();
-    std::thread::spawn(move || {
-        let send = |idx: usize, px: slint::SharedPixelBuffer<slint::Rgb8Pixel>| {
-            let _ = slint::invoke_from_event_loop(move || {
-                LIB.with(|l| {
-                    if let Some(m) = l.borrow().as_ref() {
-                        m.thumb_ready(idx, slint::Image::from_rgb8(px));
-                    }
-                })
-            });
-        };
-        // 17 Nov 2026 (library froze + went black far down a big library, then needed a restart): requests were
-        // handled strictly in order, each one possibly running ffmpeg for its 720 px picture - scrolling fast queued
-        // every card passed, and the cards on screen waited behind all of them. Now: the NEWEST request first (= the
-        // cards on screen now), every quick picture before any slow 720 px one, and only the newest slow ones kept.
-        type Job = (usize, PathBuf, Option<PathBuf>);
-        const SLOW_MAX: usize = 60;
-        let mut quick: Vec<Job> = Vec::new();
-        let mut slow: std::collections::VecDeque<(usize, PathBuf, PathBuf, PathBuf)> = Default::default();
-        loop {
-            if quick.is_empty() && slow.is_empty() {
-                match rx.recv() {
-                    Ok(j) => quick.push(j),
-                    Err(_) => break,
+    cardpics::start(rx, |idx, px| {
+        let _ = slint::invoke_from_event_loop(move || {
+            LIB.with(|l| {
+                if let Some(m) = l.borrow().as_ref() {
+                    m.thumb_ready(idx, slint::Image::from_rgb8(px));
                 }
-            }
-            while let Ok(j) = rx.try_recv() {
-                quick.push(j);
-            }
-            if let Some((idx, path, clip)) = quick.pop() {
-                // an older request for the same card is the same work
-                quick.retain(|j| j.0 != idx);
-                // 9 Nov: sharper card pictures - Echo's .thumbs/<name>.jpg is 480 px, stretched to ~600 px on a
-                // 1440p screen. A 720 px still of the SAME moment (Echo's .thumbt, else 0.5 s) is made once per clip
-                // as <name>.card720.jpg next to it (remade when Echo's picture changes, e.g. Use as thumbnail).
-                let hi = library::card_hi_path(&path);
-                if library::card_hi_fresh(&path, &hi) {
-                    if let Some(px) = library::decode(&hi) {
-                        send(idx, px);
-                        continue;
-                    }
-                }
-                if let Some(px) = library::decode(&path) {
-                    send(idx, px);
-                }
-                if let Some(clip) = clip {
-                    slow.retain(|j| j.0 != idx);
-                    slow.push_back((idx, path, hi, clip));
-                    while slow.len() > SLOW_MAX {
-                        // a card scrolled past long ago: made the next time it's shown
-                        slow.pop_front();
-                    }
-                }
-                continue;
-            }
-            if let Some((idx, path, hi, clip)) = slow.pop_back() {
-                if library::make_card_hi(&clip, &path, &hi) {
-                    if let Some(px) = library::decode(&hi) {
-                        send(idx, px);
-                    }
-                }
-            }
-        }
+            })
+        });
     });
     let lib = Rc::new(library::LibModel::new(clips, clips_dir.join(".thumbs"), tx));
     lib.set_loading(late_scan.is_some());
@@ -939,6 +900,7 @@ fn main() {
     app.set_cards(ModelRc::from(lib.clone()));
     app.set_rows(ModelRc::from(lib.rows.clone()));
     app.global::<Lib>().set_savings(ModelRc::from(lib.savings.clone()));
+    startmark::mark("clips");
     eprintln!("library: {} clips in {} scanned in {scan_ms} ms", lib.len(), clips_dir.display());
 
     // header + sidebar meter from Echo's settings.json (look-only: the prototype doesn't record)
@@ -986,7 +948,9 @@ fn main() {
     app.global::<Play>().set_show_stats(std::env::var("ECHO_STATS").is_ok());
     app.global::<HomeState>().set_cards(ModelRc::new(library::HomeCards(lib.clone())));
     lib.refresh();
+    startmark::mark("list");
     sync(true);
+    startmark::mark("views");
     if let Some(rx) = late_scan {
         bgwork::scan_finish(&app, &lib, rx, sync.clone());
     }
@@ -1393,6 +1357,7 @@ fn main() {
             }
         });
     }
+    startmark::mark("pages");
     // ---------- settings page ----------
     let store = Rc::new(RefCell::new(settings::Store::load()));
     {
@@ -1968,6 +1933,7 @@ fn main() {
         });
     }
 
+    startmark::mark("settings");
     // ---------- player ----------
     let want = std::env::var("ECHO_VIDEO").unwrap_or_default();
     let mode = match want.as_str() {
@@ -2005,6 +1971,7 @@ fn main() {
         osd: osd::Osd::new(),
         kill: false,
         start_wait: false,
+        warm: false,
         closed_at: None,
         frames: 0,
         fps_at: Instant::now(),
@@ -2070,7 +2037,7 @@ fn main() {
             // bookmarks + zoom back to 1x for every clip
             pl.set_marks(ModelRc::new(VecModel::from(pl_zoom::marks(&c.path, &c.thumbs))));
             pl.set_deaths(ModelRc::new(VecModel::from(deaths::read(&c.path, &c.thumbs))));
-            pl_actions::keys_open(&a, &c.path, &c.thumbs);
+            pl_keys::opened(&a, &c.path, &c.thumbs);
             pl.set_zoomed(false);
             pl_zoom::reset(p.mpv.as_ref());
             pl.set_info_chips(info_chips(&c, None));
@@ -2241,6 +2208,7 @@ fn main() {
             if let Some(a) = w.upgrade() {
                 a.set_player_open(false);
                 pl_mons::player_closed(&a);
+                pl_keys::closed();
                 pl_cuts::sound::closed(&a);
                 over::player_closed(&a);
                 focus::back(&a); // a Community page over Home closed it: that page keeps the keys
@@ -2601,7 +2569,13 @@ fn main() {
     pl_cuts::wire(&app, player.clone());
     pl_cuts::sound::wire(&app, player.clone());
     pl_mons::wire(&app, player.clone());
+    pl_keys::wire(&app);
     pl_actions::wire_tags(&app, player.clone()); // Tags box suggestions + add on blur
+    pl_actions::wire_warm(&app, player.clone());
+    {
+        let th = clips_dir.join(".thumbs");
+        std::thread::spawn(move || pl_actions::mend(&th)); // a Save the PC didn't survive
+    }
     {
         // the picture under the end that moves, exact where this PC is quick enough, like the editor's play head. The clip stands still and
         // is silent until the mouse lets go (30 Dec 2026: it went on playing and the picture jumped about)
@@ -2684,7 +2658,7 @@ fn main() {
             }
             // cuts made on the strip (pl_cuts): the parts that stay, joined (re-encode; no cuts = plain copy as before)
             let mut cut = pl_actions::Trim::of(s0, s1, d, |d| pl_cuts::cuts_secs(&pl, d));
-            (cut.sound, cut.pick) = (pl_cuts::sound::wanted(&c.path), pl_mons::wanted(&c.path));
+            (cut.sound, cut.pick) = (pl_cuts::sound::wanted(&c.path), pl_keys::baked(&c.path, pl_mons::wanted(&c.path)));
             if cut.keep.is_empty() {
                 toast(&a, "Nothing left - the cuts cover the whole selection");
                 return;
@@ -2715,8 +2689,19 @@ fn main() {
             let tdir = root.join(".thumbs");
             let job = move || -> Result<(PathBuf, PathBuf, Option<f64>), String> {
                 // cuts re-encode with Echo's chain (AMF -> NVENC -> QSV -> libx264)
-                pl_actions::make(&ff, &src, &tmp, &cut, &pl_actions::bar_ticker(pb))?;
+                // its card picture is in the clip already: it's taken out while the part is copied
+                let ahead = pl_actions::card_moment(&cut).map(|(v, at)| {
+                    let (ff, src, to) = (ff.clone(), src.clone(), tmp.with_extension("card.jpg"));
+                    std::thread::spawn(move || pl_actions::Cards::make(&ff, &src, v, at, &to))
+                });
+                let made = pl_actions::make(&ff, &src, &tmp, &cut, &pl_actions::bar_ticker(pb));
+                let cards = ahead.and_then(|t| t.join().ok()).flatten();
+                if let Err(e) = made {
+                    if let Some(c) = cards { c.gone(); }
+                    return Err(e);
+                }
                 if cut.pick.is_none() { pl_cam::copied(&src, &out); } // its camera stands where it did
+                if cut.pick.as_ref().is_none_or(|p| p.keys.is_none()) { pl_keys::copied(&src, &out, &cut.keep); } // and its keys
                 if let Err(e) = std::fs::rename(&tmp, &out) {
                     let _ = std::fs::remove_file(&tmp);
                     return Err(e.to_string());
@@ -2725,33 +2710,9 @@ fn main() {
                 // was lost after a restart = a black card, e.g. "transfer summary"); its length below -> <name>.dur
                 let _ = std::fs::create_dir_all(&tdir);
                 let thumb = tdir.join(format!("{}.jpg", out.file_stem().unwrap_or_default().to_string_lossy()));
-                let mut t = std::process::Command::new(&ff);
-                #[cfg(windows)]
-                {
-                    use std::os::windows::process::CommandExt;
-                    t.creation_flags(0x0800_0000);
-                }
-                let _ = t
-                    .args(["-hide_banner", "-loglevel", "error", "-y", "-ss", "0.5", "-i"])
-                    .arg(&out)
-                    .args(["-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4"])
-                    .arg(&thumb)
-                    .stdin(std::process::Stdio::null())
-                    .output();
+                if let Some(c) = cards.or_else(|| pl_actions::Cards::make(&ff, &out, 0, 0.5, &thumb.with_extension("card.jpg"))) { c.put(&thumb); }
                 // its real length
-                let probe = edrender::ffprobe(&ff); // next to ffmpeg (ECHO_FFMPEG too), else PATH
-                let mut pc = std::process::Command::new(probe);
-                #[cfg(windows)]
-                {
-                    use std::os::windows::process::CommandExt;
-                    pc.creation_flags(0x0800_0000);
-                }
-                let len = pc
-                    .args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"])
-                    .arg(&out)
-                    .output()
-                    .ok()
-                    .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<f64>().ok());
+                let len = pl_media::duration(&ff, &out);
                 if let Some(d) = len.filter(|d| *d > 0.0) {
                     let _ = std::fs::write(tdir.join(format!("{}.dur", out.file_stem().unwrap_or_default().to_string_lossy())), d.to_string());
                 }
@@ -2837,6 +2798,7 @@ fn main() {
             match state {
                 RenderingState::RenderingSetup => {
                     engback::first_picture(false);
+                    if let Some(a) = w.upgrade() { firstshow::cloak(&a); }
                     if let GraphicsAPI::NativeOpenGL { get_proc_address } = api {
                         let gl = unsafe { glow::Context::from_loader_function_cstr(|s| get_proc_address(s)) }; // SAFETY: Slint hands a get_proc_address for its current OpenGL context during RenderingSetup.
                         let r = unsafe { gl.get_parameter_string(glow::RENDERER) }; // SAFETY: a plain query on the context made on the line above.
@@ -2952,6 +2914,13 @@ fn main() {
                         #[cfg(windows)]
                         if let Some(po) = pl.poster.as_ref() {
                             po.show(false);
+                        }
+                        if std::mem::take(&mut pl.warm) && pl.mpv.is_none() && pl.mode == Mode::Window && start_mpv(pl, &a, api, upd_ctx).is_ok() {
+                            pl.mpv_gen = pl.mpv_gen.wrapping_add(1);
+                            pl.mpv_error.clear();
+                            pl.osd.forget();
+                            pl.closed_at = Some(Instant::now()); // shut down again if no clip is opened
+                            log(pl, "player: mpv is ready for the first clip".into());
                         }
                         return;
                     }
@@ -3348,9 +3317,11 @@ fn main() {
                 }
                 RenderingState::AfterRendering => {
                     engback::first_picture(true);
+                    startmark::shown();
                     community::onscreen::drawn();
                     glide_step(&w);
                     if let Some(a) = w.upgrade() {
+                        firstshow::drawn(&a);
                         #[cfg(windows)]
                         let own_video = pl.mode == Mode::Window && pl.vwin.as_ref().is_some_and(|v| v.is_shown());
                         #[cfg(not(windows))]
@@ -3401,6 +3372,7 @@ fn main() {
         let mut hidden_since: Option<Instant> = None;
         let mut open_hidden_since: Option<Instant> = None;
         let mut idle_since: Option<Instant> = None;
+        let mut was_front = false;
         timer.start(slint::TimerMode::Repeated, Duration::from_millis(250), move || {
             let Some(a) = w.upgrade() else { return };
             tick += 1;
@@ -3509,6 +3481,13 @@ fn main() {
                     }
                 }
             }
+            // each time the window comes to the front, not again and again while it stays there
+            let front = hdr_home::in_front(&a);
+            if front && !was_front && !p.open && p.mpv.is_none() && p.mode == Mode::Window {
+                p.warm = true;
+                a.window().request_redraw();
+            }
+            was_front = front;
             // mpv unused for 60 s: shut it down (the render hook does it, with the GL context current)
             if !p.open && p.mpv.is_some() && p.closed_at.is_some_and(|t| t.elapsed() > memtrim::player_idle(hdr_home::in_front(&a), idle_after)) {
                 p.closed_at = None;
@@ -3565,7 +3544,7 @@ fn main() {
                 pl.set_dur_text(library::fmt_dur(dur).into());
             }
             pl.set_time_text(library::fmt_dur(pos).into());
-            pl_actions::keys_frame(&a, pos);
+            pl_keys::tick(m, pos, true);
             pl.set_paused(paused);
             let hw = m.val("hwdec-current").unwrap_or_default();
             if let Some(l) = mpv::copy_back_if_needed(m, &mut p.hwdec, &hw) { log_to(&mut p.log, l); }
@@ -3836,8 +3815,10 @@ fn main() {
         });
     }
     setup_updates(&app);
+    startmark::mark("player, editor");
     rec_core::wire(&app); // recorder, hotkeys, tray, popup
     perf::start(); // memory / CPU averages, sent with the update check (perf.rs)
+    startmark::mark("recorder");
     rec_core::run(&app); // was app.run() - the window can hide into the tray
     // close mpv before the window goes away
     player.borrow_mut().mpv = None;
@@ -3855,6 +3836,7 @@ fn start_mpv(pl: &mut Player, a: &AppWindow, api: &GraphicsAPI, upd_ctx: *mut c_
                 let vw = pl.vwin.as_ref().ok_or("couldn't make the video window")?;
                 let hw = if std::env::var("ECHO_HWDEC").is_err() && pl.hwdec != "no" { "d3d11va".to_string() } else { pl.hwdec.clone() };
                 pl.mpv = Some(mpv::Mpv::new(&hw, Some(vw.hwnd as i64))?);
+                pl_keys::forgotten();
                 pl_mons::forgotten(); // a new mpv knows nothing of the last one's picture and sound
                 Ok(())
             }

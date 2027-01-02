@@ -63,7 +63,7 @@ impl Look {
             cut: p.get(6) == Some(&"1"),
         }
     }
-    fn circle(&self, cam: &Cam) -> bool { self.shape == Shape::Circle && !self.cuts(cam) }
+    fn circle(&self) -> bool { self.shape == Shape::Circle }
     fn cuts(&self, cam: &Cam) -> bool { self.cut && cam.mask.is_some() }
 }
 /// The setting for new clips with the camera in a corner ("tl", "tr", "bl", "br"), as big and dressed as before. The gaps are those of the
@@ -77,7 +77,7 @@ pub fn in_corner(t: &str, corner: &str) -> String {
 }
 /// how much of a wide screen a camera with a wide picture takes, as the setting says
 fn share(l: &Look) -> (f64, f64) {
-    (if l.shape == Shape::Circle && !l.cut { l.w * 0.5625 } else { l.w }, l.w)
+    (if l.circle() { l.w * 0.5625 } else { l.w }, l.w)
 }
 /// the corner new clips have it in ("" = a place of your own), and that place: x, y, w, h as parts of the screen
 pub fn spot(t: &str) -> (&'static str, (f64, f64, f64, f64)) {
@@ -130,7 +130,7 @@ fn even(v: f64) -> u32 { ((v.max(0.0) + 0.5) as u32) & !1 }
 pub fn place(l: &Look, cam: &Cam, pic: (u32, u32)) -> (u32, u32, u32, u32) {
     let (pw, ph) = (pic.0 as f64, pic.1 as f64);
     let (mut w, mut h) = (l.w * pw, l.w * pw * cam.h as f64 / cam.w as f64);
-    if l.circle(cam) { w = h.min(w); h = w; }
+    if l.circle() { w = h.min(w); h = w; }
     let k = (pw / w).min(ph / h).min(1.0);
     let (w, h) = (even(w * k).max(16).min(pic.0 & !1), even(h * k).max(16).min(pic.1 & !1));
     (even(l.x * pw).min((pic.0 - w) & !1), even(l.y * ph).min((pic.1 - h) & !1), w, h)
@@ -148,34 +148,44 @@ fn radius(shape: Shape, least: f64) -> f64 {
     match shape { Shape::Box => 0.0, Shape::Round => (least * 0.13).round(), Shape::Circle => least / 2.0 }
 }
 
-/// The camera's picture `from` in its size, shape and border, as `[cam]`. `mask` = the person cut out of it: that is its shape then.
-fn dress(l: &Look, cam: &Cam, (w, h): (u32, u32), from: &str, mask: Option<&str>) -> String {
-    let square = if l.circle(cam) { "crop=min(iw\\,ih):min(iw\\,ih)," } else { "" };
+/// The camera's picture `from` in its size, shape and border, as `[cam]`. `mask` = the person cut out of it: only that shows then, inside
+/// the shape, with the border around it.
+fn dress(l: &Look, (w, h): (u32, u32), from: &str, mask: Option<&str>) -> String {
+    let square = if l.circle() { "crop=min(iw\\,ih):min(iw\\,ih)," } else { "" };
     // (named here: the grey shape below would make ffmpeg take the whole camera as grey)
     let sized = format!("{from}{square}scale={w}:{h},setsar=1,format=yuv420p");
-    if let Some(m) = mask {
-        return format!("{m}scale={w}:{h},setsar=1,format=gray[cmask];{sized}[cpic];[cpic][cmask]alphamerge[cam]");
-    }
+    let person = mask.map(|m| format!("{m}{square}scale={w}:{h},setsar=1,format=gray"));
     let least = w.min(h) as f64;
     let r = radius(l.shape, least);
     let line = match l.border { 0 => 0.0, 1 => (least * 0.016).max(2.0).round(), _ => (least * 0.036).max(4.0).round() };
     if r == 0.0 && line == 0.0 {
-        return format!("{sized}[cam]");
+        return match person {
+            Some(p) => format!("{p}[cmask];{sized}[cpic];[cpic][cmask]alphamerge[cam]"),
+            None => format!("{sized}[cam]"),
+        };
     }
-    // the shape is drawn once and laid on every picture (alphamerge and overlay keep the last one they got)
+    // the shape is drawn once and laid on every picture (alphamerge, blend and overlay keep the last one they got)
     let edge = edge(r);
     let once = "trim=end_frame=1";
     let mut g = vec![];
     let mut pic = "[cpic]";
     if line > 0.0 {
         g.push(format!("{sized},split=4[cpic][cs1][cs2][cs3]"));
-        g.push(format!("[cs2]{once},drawbox=c=0x{}:t=fill[cfill];[cs3]{once},format=gray,geq=lum='255*clip({edge}+{line:.1}+0.5\\,0\\,1)'[cline]", l.colour));
+        g.push(format!("[cs2]{once},drawbox=c=0x{}:t=fill[cfill];[cs3]{once},format=gray,geq=lum='255*clip({edge}+{line:.1}+0.5\\,0\\,1)'{}", l.colour, if person.is_some() { ",split[cline][cline2]" } else { "[cline]" }));
         g.push("[cfill][cline]alphamerge[cring];[cpic][cring]overlay=format=auto[cpic2]".to_string());
         pic = "[cpic2]";
     } else {
         g.push(format!("{sized},split[cpic][cs1]"));
     }
-    g.push(format!("[cs1]{once},format=gray,geq=lum='255*clip(0.5-({edge})\\,0\\,1)'[cshape];{pic}[cshape]alphamerge[cam]"));
+    let shape = format!("[cs1]{once},format=gray,geq=lum='255*clip(0.5-({edge})\\,0\\,1)'");
+    g.push(match person {
+        None => format!("{shape}[cshape]"),
+        Some(p) => {
+            let (most, last) = if line > 0.0 { ("[cwho];[cwho][cline2]blend=all_mode=lighten", "[cseen]") } else { ("", "[cseen]") };
+            format!("{p}{most}{last};{shape}[cwhole];[cseen][cwhole]blend=all_mode=multiply[cshape]")
+        }
+    });
+    g.push(format!("{pic}[cshape]alphamerge[cam]"));
     g.join(";")
 }
 
@@ -205,8 +215,11 @@ pub fn laid(l: &Look, cam: &Cam, pic: (u32, u32)) -> String {
     let cut = l.cuts(cam);
     let mask = if cut { format!(";[c]crop={cw}:{ch}:0:{}[clow2]", h + ch) } else { String::new() };
     format!("lavfi=[format=yuv420p,split={}[a][b]{};[a]crop={w}:{h}:0:0[game];[b]crop={cw}:{ch}:0:{h}[clow]{mask};{};[game][cam]overlay={x}:{y}:format=auto]",
-        if cut { 3 } else { 2 }, if cut { "[c]" } else { "" }, dress(l, cam, (tw, th), "[clow]", cut.then_some("[clow2]")))
+        if cut { 3 } else { 2 }, if cut { "[c]" } else { "" }, dress(l, (tw, th), "[clow]", cut.then_some("[clow2]")))
 }
+
+/// mpv's `vf` while you move the camera: the picture without it
+pub fn bare((w, h): (u32, u32)) -> String { format!("lavfi=[format=yuv420p,crop={w}:{h}:0:0]") }
 
 /// The camera to be made part of the picture, and how big that picture is
 #[derive(Clone, Debug, PartialEq)]
@@ -222,7 +235,7 @@ impl Put {
         let input = |i: usize| format!("[0:v:{i}]{first}");
         let mask = self.cam.mask.filter(|_| self.look.cut).map(input);
         format!("{};{};[vgame][cam]overlay={x}:{y}:format=auto:eof_action=pass[vo]", base.replace("[vo]", "[vgame]"),
-            dress(&self.look, &self.cam, (w, h), &input(self.cam.index), mask.as_deref()))
+            dress(&self.look, (w, h), &input(self.cam.index), mask.as_deref()))
     }
 }
 
@@ -261,13 +274,15 @@ pub struct Here { pub cam: Cam, pub look: Look }
 impl Here {
     /// only the person shows
     pub fn cuts(&self) -> bool { self.look.cuts(&self.cam) }
-    pub fn radius(&self, least: f64) -> f64 { if self.cuts() { 0.0 } else { radius(self.look.shape, least) } }
+    pub fn radius(&self, least: f64) -> f64 { radius(self.look.shape, least) }
     /// ffmpeg: the person alone, ends in `[vo]`, and how big that is. `colours` = how the clip's are written
     pub fn alone(&self, colours: &str) -> (String, (u32, u32)) {
-        let (c, s) = (&self.cam, (even(self.cam.w as f64), even(self.cam.h as f64)));
+        let c = &self.cam;
+        let (w, h) = (even(c.w as f64), even(c.h as f64));
+        let s = if self.look.circle() { (w.min(h), w.min(h)) } else { (w, h) };
         // (both start at once: a cut-out that comes a picture later would leave the first one whole)
         let input = |i: usize| format!("[0:v:{i}]setpts='if(eq(N\\,0)\\,0\\,PTS)',");
-        (format!("{};[cam]scale=in_color_matrix={colours},format=bgra[vo]", dress(&self.look, c, s, &input(c.index), Some(&input(c.mask.unwrap_or(c.index))))), s)
+        (format!("{};[cam]scale=in_color_matrix={colours},format=bgra[vo]", dress(&self.look, s, &input(c.index), Some(&input(c.mask.unwrap_or(c.index))))), s)
     }
 }
 
@@ -330,7 +345,7 @@ fn dragged(d: &Drag, to: (f64, f64), cam: &Cam, pic: (u32, u32)) -> Look {
             let (wx, wy) = (b.2 + if r { mx } else { -mx }, (b.3 + if down { my } else { -my }) / k);
             // the corner across stays where it is, so it can grow up to the edges on this side
             let room = if r { pw - b.0 } else { b.0 + b.2 }.min(if down { ph - b.1 } else { b.1 + b.3 } / k);
-            let whole = if l.circle(cam) { cam.w as f64 / cam.h as f64 } else { 1.0 };
+            let whole = if l.circle() { cam.w as f64 / cam.h as f64 } else { 1.0 };
             let w = wx.max(wy).min(room).max(LEAST * pw / whole);
             l.w = (w * whole / pw).clamp(LEAST, 1.0);
             (l.x, l.y) = (if r { b.0 } else { b.0 + b.2 - w }.max(0.0) / pw, if down { b.1 } else { b.1 + b.3 - w * k }.max(0.0) / ph);
@@ -353,13 +368,18 @@ fn line(m: &crate::mpv::Mpv, b: Option<((f64, f64, f64, f64), &View)>) {
         return;
     };
     let (x, y, w, h) = (v.x + b.0 * v.k, v.y + b.1 * v.k, b.2 * v.k, b.3 * v.k);
-    let mut ev = vec![crate::edrender::outline(x, y, w, h, "&H000000&", 2.5), crate::edrender::outline(x, y, w, h, "&HFFFFFF&", 1.5)];
+    let mut ev = vec![];
+    handles(&mut ev, (x, y, w, h));
+    LINE.with(|l| l.set(true));
+    crate::edui::ov_soon(m, &["osd-overlay", "64", "ass-events", &ev.join("\n"), &format!("{:.0}", v.w), &format!("{:.0}", v.h), "0", "no", "no"]);
+}
+/// a line around something you can drag, with its four corners (pl_keys.rs too)
+pub fn handles(ev: &mut Vec<String>, (x, y, w, h): (f64, f64, f64, f64)) {
+    ev.extend([crate::edrender::outline(x, y, w, h, "&H000000&", 2.5), crate::edrender::outline(x, y, w, h, "&HFFFFFF&", 1.5)]);
     for (cx, cy) in [(x, y), (x + w, y), (x, y + h), (x + w, y + h)] {
         ev.push(crate::edrender::rect(cx - 6.0, cy - 6.0, 12.0, 12.0, "&H000000&", 0x30));
         ev.push(crate::edrender::rect(cx - 4.5, cy - 4.5, 9.0, 9.0, "&HFFFFFF&", 0));
     }
-    LINE.with(|l| l.set(true));
-    crate::edui::ov_soon(m, &["osd-overlay", "64", "ass-events", &ev.join("\n"), &format!("{:.0}", v.w), &format!("{:.0}", v.h), "0", "no", "no"]);
 }
 
 fn cursor(g: Option<Grip>) -> i32 {
@@ -401,10 +421,7 @@ fn moved(fx: f32, fy: f32) {
 fn dropped() {
     let Some(Drag { now: Some(look), .. }) = DRAG.with(|d| d.borrow_mut().take()) else { return };
     crate::pl_mons::cam_look(look.clone());
-    let mut n = 0;
-    crate::pl_mons::with_mpv(|m| n = m.restarts());
-    let waits = crate::pl_mons::cam_send();
-    crate::pl_mons::with_mpv(|m| crate::pl_camlift::drop_it(m, n, waits));
+    if !crate::pl_camlift::drop_it() { crate::pl_mons::cam_send(); }
     keep(&crate::pl_mons::open_clip(), &look);
 }
 
@@ -436,13 +453,12 @@ pub fn show(a: &AppWindow) {
     let g = a.global::<MyCam>();
     let h = crate::pl_mons::cam_here();
     g.set_there(h.is_some());
-    let Some(Here { cam, look }) = h else { return };
+    let Some(Here { look, .. }) = h else { return };
     g.set_on(look.on);
     g.set_shape(look.shape as i32);
     g.set_border(look.border as i32);
     g.set_colour(COLOURS.iter().position(|c| *c == look.colour).map_or(-1, |i| i as i32));
     g.set_cut(look.cut);
-    g.set_can_cut(cam.mask.is_some());
 }
 /// the border's colours, as in ui/cam.slint
 const COLOURS: [&str; 6] = ["ffffff", "000000", "a855f7", "3b82f6", "22c55e", "ef4444"];
@@ -564,7 +580,7 @@ mod tests {
                 let (x, y, w, h) = place(&b, &cam(), (1920, 1080));
                 assert_eq!((x + w / 2 > 960, y + h / 2 > 540), (c.ends_with('r'), c.starts_with('b')));
                 let gap = |v: u32, n: u32, all: u32| v.min(all - v - n) as i32;
-                if !b.cut { assert!((gap(x, w, 1920) - 29).abs() < 4 && (gap(y, h, 1080) - 29).abs() < 4, "{c} {look}: {x} {y} {w} {h}"); }
+                assert!((gap(x, w, 1920) - 29).abs() < 4 && (gap(y, h, 1080) - 29).abs() < 4, "{c} {look}: {x} {y} {w} {h}");
             }
         }
         assert_eq!(spot("0.4,0.4,0.3,box,0,ffffff,0").0, "", "a place of its own");
@@ -646,6 +662,29 @@ mod tests {
         assert_eq!((px("0.5,0.5,0.25,round", 2.0, 320, 180), px("0.5,0.5,0.25,round", 2.0, 400, 182)), ('b', 'r'));
         assert_eq!((px("0.5,0.5,0.25,circle", 2.0, 322, 182), px("0.5,0.5,0.25,circle", 2.0, 364, 224)), ('b', 'r'), "a circle of 90 x 90");
         assert_eq!((px("0.5,0.5,0.25,box,2,22c55e", 2.0, 322, 220), px("0.5,0.5,0.25,box,2,22c55e", 2.0, 400, 220)), ('g', 'r'));
+        // the person alone (the left half of it) goes with the shapes and the border
+        let src = dir.join("cut.mp4");
+        let o = std::process::Command::new(ff).args(["-v", "error", "-y", "-f", "lavfi", "-i", "color=blue:s=640x360:r=30:d=2", "-f", "lavfi", "-i", "color=red:s=320x180:r=15:d=2", "-f", "lavfi", "-i", "color=black:s=320x180:r=15:d=2,drawbox=w=160:h=180:c=white:t=fill",
+            "-map", "0:v", "-map", "1:v", "-map", "2:v", "-c:v", "libx264", "-bf", "0", "-metadata:s:v:1", "handler_name=Camera|", "-metadata:s:v:2", "handler_name=CameraMask|"]).arg(&src).output().unwrap();
+        assert!(o.status.success());
+        let c = split(&crate::pl_mons::inspect(ff, &src).unwrap()).1.unwrap();
+        assert_eq!(c.mask, Some(2));
+        let row = |look: &str, at: [(u32, u32); 4]| -> String {
+            let put = Put { cam: c.clone(), look: Look::of(look), pic: (640, 360) };
+            at.iter().map(|(x, y)| {
+                let g = format!("{};[vo]crop=2:2:{x}:{y}[p]", put.burn("[0:v:0]null[vo]", 1.0));
+                let o = std::process::Command::new(ff).args(["-v", "error", "-ss", "1", "-i"]).arg(&src).args(["-filter_complex", &g, "-map", "[p]", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]).output().unwrap();
+                assert!(o.status.success() && o.stdout.len() >= 3, "{look}: {}", String::from_utf8_lossy(&o.stderr));
+                match o.stdout[..3] { [r, _, b] if r > 180 && b < 60 => 'r', [r, _, b] if b > 180 && r < 60 => 'b', [r, g, _] if g > 100 && r < 80 => 'g', _ => '?' }
+            }).collect()
+        };
+        // its corner, the person, beside the person, the far edge
+        assert_eq!(row("0.5,0.5,0.25,box,0,ffffff,1", [(322, 182), (360, 224), (440, 224), (476, 224)]), "rrbb");
+        assert_eq!(row("0.5,0.5,0.25,round,0,ffffff,1", [(320, 180), (360, 224), (440, 224), (476, 224)]), "brbb");
+        assert_eq!(row("0.5,0.5,0.25,circle,0,ffffff,1", [(322, 182), (340, 224), (384, 224), (406, 224)]), "brbb");
+        assert_eq!(row("0.5,0.5,0.25,circle,2,22c55e,1", [(322, 182), (340, 224), (384, 224), (407, 224)]), "brbg", "the border goes all around");
+        assert_eq!(row("0.5,0.5,0.25,box,2,22c55e,1", [(322, 220), (360, 224), (440, 224), (477, 224)]), "grbg");
+        let src = dir.join("src.mp4");
         // the whole clip through: it comes and goes, and the length stays
         let put = Put { cam: c.clone(), look: Look::of("0.5,0.5,0.25,round,1"), pic: (640, 360) };
         let out = dir.join("out.mp4");

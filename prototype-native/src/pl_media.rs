@@ -106,6 +106,8 @@ mod win {
 
 /// length of a media file in seconds (ffprobe), None = unreadable
 pub fn duration(ff: &Path, p: &Path) -> Option<f64> {
+    // an MP4 says it itself, without starting a program
+    if let Ok(m) = echo_core::recorder::mp4cut::read(p) { return Some(m.length()).filter(|d| *d > 0.05) }
     let o = crate::edrender::hidden_cmd(&crate::edrender::ffprobe(ff))
         .args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"])
         .arg(p)

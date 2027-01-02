@@ -366,12 +366,12 @@ fn without(r: R, hole: R) -> Vec<R> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const HD: f64 = 16.0 / 9.0;
 
-    fn ed() -> Editor {
+    pub(crate) fn ed() -> Editor {
         let mut e = Editor::new("/c/a.mp4".into(), "a".into(), 20.0, 1920, 1080);
         e.p.vertical = Some(0.5);
         e.geo = Geo { ow: 1600.0, oh: 900.0, cx: 0.0, cy: 0.0, cw: 1600.0, ch: 900.0, sf: 1.0, out: None };

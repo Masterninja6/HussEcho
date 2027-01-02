@@ -811,6 +811,12 @@ pub mod back {
         });
     }
 
+    /// the window is about to be put in its place (firstshow.rs waits for that)
+    #[cfg(windows)]
+    pub fn placing() -> bool {
+        WINDOW.with(|t| t.running())
+    }
+
     /// The window once it's really on the screen: placed before that, Windows put it somewhere else (as rec_core's open_maximized).
     /// First the place, then the size: on another screen Echo has another size of its own (uiscale.rs), and that is worked out anew with
     /// the window's size. Set too early, the window grew or shrank a bit with every update.

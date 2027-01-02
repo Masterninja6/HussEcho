@@ -62,7 +62,7 @@ impl Store {
         play.extend(self.ptt_rows());
 
         // on Linux it needs the keys Echo reads itself (echo-core keytrail.rs)
-        let mut keys = self.sel("keys_look", "Show keys on clips", "Only W A S D, Space, Shift, Ctrl, Q, E, R, F, 1-5 and the mouse buttons, while a game is in front and its chat is closed. They stay on this PC, with the clip.", vec![opt("", "Keyboard and mouse"), opt("pressed", "Only what's pressed"), opt("lanes", "With a trail")]);
+        let mut keys = self.sel("keys_look", "Show keys on clips", "Only W A S D, Space, Shift, Ctrl, Alt, Tab, Q, E, R, F, G, Z, X, C, V, 1-5 and the mouse buttons, while a game is in front and its chat is closed. They stay on this PC, with the clip.", vec![opt("pressed", "Only what's pressed"), opt("", "Keyboard and mouse"), opt("lanes", "With a trail")]);
         (keys.key2, keys.on2) = ("keys_on_clips".into(), self.b("keys_on_clips"));
         let more = vec![
             self.hk("show", "Show / hide Echo", "Open Echo over your game, or put it back in the tray.", &self.s("show_key")),

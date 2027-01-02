@@ -13,7 +13,7 @@ import { Focus } from "focus.slint";
 import { PlayGlyph } from "playbadge.slint"; // the play triangle shared with Home
 import { Tr } from "i18n.slint"; // app languages (src/i18n.rs)
 import { Mark, MarkBadge } from "marks.slint"; // auto-clip marks: icon + colour per event kind
-import { KeysOver } from "keys.slint"; // keys on clips
+import { KeyBtn, MyKeys } from "keys.slint"; // keys on clips
 import { EdgeLight } from "edgelight.slint"; // the soft light on a menu's top edge
 
 export global Play {
@@ -927,6 +927,7 @@ export component PlayerView inherits Rectangle {
     // the monitor button in the bar: only where the panel with the map isn't shown
     property <bool> mon-btn: Mons.boxes.length > 1 && !Play.mpv-osd && ((!root.mon-side && !root.mon-mini) || Play.full);
     property <bool> cam-btn: MyCam.there && !Play.mpv-osd;
+    property <bool> key-btn: MyKeys.there && !Play.mpv-osd;
     // the panel has room for the map: what else is in it (with an open note) takes about 560 px
     property <bool> mon-side: root.side-on && !root.mini && root.height - root.top-h >= (Cm.links ? 632px : 590px) + Mons.used-h * (root.side-w - 28px) / Mons.map-w;
 
@@ -1417,8 +1418,6 @@ export component PlayerView inherits Rectangle {
                 image-fit: contain;
             }
         }
-        // keys and mouse buttons the clip noted (keys.slint)
-        KeysOver { }
         // Windows - the video window is parked while a menu covers it; its picture stays here
         OverStill { }
         // Echo's #pload - "Loading from the cloud…" / "Downloading from the cloud…" + a bar along
@@ -1491,16 +1490,23 @@ export component PlayerView inherits Rectangle {
             property <length> px0;
             property <length> py0;
             property <bool> cam;        // the mouse has your camera (pl_cam.rs): it moves that, not the picture
-            property <int> over;        // what of your camera is under it
-            changed has-hover => { if (!self.has-hover && self.over != 0) { self.over = 0; MyCam.leave(); } }
+            property <bool> keys;       // it has your keys (pl_keys.rs), which lie over your camera
+            property <int> over;        // what of your camera or your keys is under it
+            property <bool> can-keys: MyKeys.there && MyKeys.on;
+            property <bool> can-cam: MyCam.there && MyCam.on;
+            changed has-hover => { if (!self.has-hover && self.over != 0) { self.over = 0; MyCam.leave(); MyKeys.leave(); } }
             mouse-cursor: Play.full && !Play.ui-on ? MouseCursor.none : self.over == 1 ? MouseCursor.move : self.over == 2 ? MouseCursor.nwse-resize : self.over == 3 ? MouseCursor.nesw-resize : MouseCursor.default; // the arrow stays while zoomed too (28 Dec 2026)
             pointer-event(e) => {
-                if (e.kind == PointerEventKind.move && MyCam.there && MyCam.on && !self.pressed) {
-                    self.over = MyCam.hover(self.mouse-x / max(1px, self.width), self.mouse-y / max(1px, self.height));
+                if (e.kind == PointerEventKind.move && (self.can-cam || self.can-keys) && !self.pressed) {
+                    self.over = self.can-keys ? MyKeys.hover(self.mouse-x / max(1px, self.width), self.mouse-y / max(1px, self.height)) : 0;
+                    if (self.can-cam) {
+                        if (self.over == 0) { self.over = MyCam.hover(self.mouse-x / max(1px, self.width), self.mouse-y / max(1px, self.height)); } else { MyCam.leave(); }
+                    }
                 }
                 if (e.kind == PointerEventKind.down) {
-                    self.cam = e.button == PointerEventButton.left && MyCam.there && MyCam.on && MyCam.grab(self.mouse-x / max(1px, self.width), self.mouse-y / max(1px, self.height));
-                    if (e.button == PointerEventButton.left && !self.cam) { tw.down(); fs.hold(); }
+                    self.keys = e.button == PointerEventButton.left && self.can-keys && MyKeys.grab(self.mouse-x / max(1px, self.width), self.mouse-y / max(1px, self.height));
+                    self.cam = !self.keys && e.button == PointerEventButton.left && self.can-cam && MyCam.grab(self.mouse-x / max(1px, self.width), self.mouse-y / max(1px, self.height));
+                    if (e.button == PointerEventButton.left && !self.cam && !self.keys) { tw.down(); fs.hold(); }
                     self.panned = false;
                     self.held = false;
                     self.px0 = self.mouse-x;
@@ -1510,14 +1516,16 @@ export component PlayerView inherits Rectangle {
                     fs.focus();
                 } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
                     if (self.cam && e.button == PointerEventButton.left) { self.cam = false; MyCam.drop(); }
+                    else if (self.keys && e.button == PointerEventButton.left) { self.keys = false; MyKeys.drop(); }
                     else if (e.button == PointerEventButton.left && fs.let-go()) { self.held = true; }
                 }
             }
             moved => {
-                if (self.cam) {
+                if (self.cam || self.keys) {
                     if (self.panned || abs(self.mouse-x - self.px0) + abs(self.mouse-y - self.py0) > 4px) {
                         self.panned = true;
-                        MyCam.drag(self.mouse-x / max(1px, self.width), self.mouse-y / max(1px, self.height));
+                        if (self.keys) { MyKeys.drag(self.mouse-x / max(1px, self.width), self.mouse-y / max(1px, self.height)); }
+                        else { MyCam.drag(self.mouse-x / max(1px, self.width), self.mouse-y / max(1px, self.height)); }
                     }
                 } else if (self.pressed && Play.zoomed && (self.panned || abs(self.mouse-x - self.px0) + abs(self.mouse-y - self.py0) > 4px)) {
                     self.panned = true;
@@ -2134,13 +2142,15 @@ export component PlayerView inherits Rectangle {
                         }
                     }
                 }
-                if !Play.trimming: SpeedTxt { bar: root.vw - 42px - (root.mon-btn ? 46px : 0px) - (root.cam-btn ? 46px : 0px); }
+                if !Play.trimming: SpeedTxt { bar: root.vw - 42px - (root.mon-btn ? 46px : 0px) - (root.cam-btn ? 46px : 0px) - (root.key-btn ? 46px : 0px); }
                 Rectangle { width: tight ? 0px : 10px; }
                 // the monitors, where the panel with their map isn't there
                 if root.mon-btn: MonBtn { busy: Play.busy; buttons: !Play.trimming; }
                 if root.mon-btn: Rectangle { width: 6px; }
                 if root.cam-btn: CamBtn { busy: Play.busy; }
                 if root.cam-btn: Rectangle { width: 6px; }
+                if root.key-btn: KeyBtn { busy: Play.busy; }
+                if root.key-btn: Rectangle { width: 6px; }
                 if !Play.trimming && !Play.mpv-osd: SoundBtn { word: false; }
                 if !Play.trimming && !Play.mpv-osd: Rectangle { width: 6px; }
                 if Play.trimming ? fit.vol-on : !tighter: VolLbl { }

@@ -114,7 +114,7 @@ pub fn recover_soon() {
     std::thread::spawn(|| {
         let Some(rec) = crate::rec_core::rec() else { return };
         if !rec.recover_records().is_empty() {
-            crate::rec_core::toast("Recording saved", "Echo closed during a recording - it's in your library now", true);
+            crate::rec_core::card(crate::popup::Kind::RecEnd, "Recording saved", "Echo closed during a recording - it's in your library now", true);
         }
     });
 }

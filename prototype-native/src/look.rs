@@ -71,7 +71,24 @@ pub fn pick(id: &str, accent: &str, bg: &str) -> Pick {
 
 /// the colours into the T global (a pick that isn't saved yet goes through here too)
 pub fn put(a: &AppWindow, p: &Palette) {
-    let t = a.global::<T>();
+    on(&a.global::<T>(), p);
+}
+
+/// The in-game popup wears the same colours. It's a window of its own with a `T` of its own, so it reads the saved ones at each card
+pub fn popup(w: &crate::PopupWin) {
+    let id = std::env::var("ECHO_POPUP_THEME"); // test hook
+    let st = Store::load();
+    let id = id.unwrap_or_else(|_| st.s("theme"));
+    let t = w.global::<T>();
+    on(&t, &crate::settings::theme_vars(&id, &st.s("theme_accent"), &st.s("theme_bg"), &st.s("theme_btn")));
+    // the RGB look changes its colour all the time: the one on show now
+    if let Some((a, b)) = crate::rec_core::accent() {
+        t.set_accent(a);
+        t.set_accent2(b);
+    }
+}
+
+fn on(t: &T, p: &Palette) {
     t.set_bg(p.bg);
     t.set_rail(p.rail);
     t.set_panel(p.panel);

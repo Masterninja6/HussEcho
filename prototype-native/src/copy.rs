@@ -78,8 +78,11 @@ fn as_seen(clip: &Path, tracks: &[echo_core::recorder::mp4box::VideoTrack], pick
     let pick = pick.or_else(|| {
         let mons = crate::pl_mons::read(tracks);
         let cam = crate::pl_cam::split(tracks).1.map(|cam| crate::pl_cam::Put { look: crate::pl_cam::look_of(clip, &cam), pic: crate::pl_cam::size_of(&mons, &[0]), cam });
-        (!mons.is_empty()).then(|| crate::pl_mons::Pick { mons, on: vec![0], hid: cam.as_ref().is_some_and(|c| !c.look.on), cam: cam.filter(|c| c.look.on) })
+        (!mons.is_empty()).then(|| crate::pl_mons::Pick { mons, on: vec![0], hid: cam.as_ref().is_some_and(|c| !c.look.on), cam: cam.filter(|c| c.look.on), keys: None })
     });
+    // the keys it noted, where they stand in the player
+    let burn = crate::pl_keys::burn_of(clip, pick.as_ref(), tracks.first().map_or((0, 0), |t| (t.w, t.h)));
+    let pick = crate::pl_keys::onto(pick, burn);
     (pick.is_some() || sound.is_some()).then_some((pick, sound))
 }
 

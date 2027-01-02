@@ -37,7 +37,7 @@ fn tell(new: &str, cur: &str) {
         return;
     }
     crate::lib_fx::ui_set(TOLD, new.into());
-    crate::popup::show(&crate::i18n::named(format!("Echo {new} is here")), &crate::i18n::named("Open Echo and click Install".into()), true, "");
+    crate::popup::show(crate::popup::Kind::Other, &crate::i18n::named(format!("Echo {new} is here")), &crate::i18n::named("Open Echo and click Install".into()), true, "");
 }
 
 #[cfg(test)]

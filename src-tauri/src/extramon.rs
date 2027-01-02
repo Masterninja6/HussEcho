@@ -598,11 +598,12 @@ fn add_in(clip: &Path, end: f64, run_ends: &[std::time::SystemTime], ffmpeg: imp
     // the clip's first picture, and where it stands in it
     let shot = beside(".first.tmp");
     let _gone = Piece(shot.clone());
-    let o = ffmpeg().args(["-y", "-v", "error", "-i"]).arg(clip)
+    let asked = || { let o = ffmpeg().args(["-y", "-v", "error", "-i"]).arg(clip)
         .args(["-map", "0:v:0", "-c", "copy", "-frames:v", "1", "-f", "data"]).arg(&shot)
         .args(["-map", "0:v:0", "-c", "copy", "-f", "framecrc", "-"]).output().map_err(|e| e.to_string())?;
     let (first, dur) = times(&String::from_utf8_lossy(&o.stdout)).ok_or("the clip's times can't be read")?;
-    let last = tail(&std::fs::read(&shot).unwrap_or_default());
+    Ok::<_, String>((first, dur, tail(&std::fs::read(&shot).unwrap_or_default()))) };
+    let (first, dur, last) = match first_picture(clip) { Some(f) => f, None => asked()? };
     let ends: Vec<_> = run_ends.iter().filter_map(|t| t.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_micros() as i64)).collect();
     let (map, exact) = when(&last, (end * 1e6) as i64 - dur, dur, &lock(&MAIN).keys, &ends);
     if !exact { log_line("monitors: the clip's first picture wasn't found, the other monitors go in by the clock"); }
@@ -667,6 +668,22 @@ fn add_in(clip: &Path, end: f64, run_ends: &[std::time::SystemTime], ffmpeg: imp
     log_line(&format!("monitors: {} more in the clip in {:.1} s ({})", best.len(), t0.elapsed().as_secs_f32(),
         best.iter().map(|b| format!("{} from {:.2} s, {} frames", if b.0.mon.id == CAMERA { "Camera".into() } else { b.0.mon.title() }, b.2[0].0 as f64 / 1e6, b.2.len())).collect::<Vec<_>>().join(", ")));
     Ok(best.iter().map(|b| b.0.mon.id.clone()).collect())
+}
+
+/// (first picture, length of the picture, how the first picture ends) from the clip's own index
+fn first_picture(clip: &Path) -> Option<(i64, i64, Vec<u8>)> {
+    use std::io::{Read, Seek, SeekFrom};
+    let m = crate::recorder::mp4cut::read(clip).ok()?;
+    let t = m.tracks.iter().find(|t| t.video)?;
+    let us = |v: f64| (v * 1e6).round() as i64;
+    let (zero, from, to) = (m.zero(), t.start()?, t.end()?);
+    let s = t.samples.first()?;
+    let n = (s.len as u64).min(4096);
+    let mut f = std::fs::File::open(clip).ok()?;
+    f.seek(SeekFrom::Start(s.at + s.len as u64 - n)).ok()?;
+    let mut b = vec![0u8; n as usize];
+    f.read_exact(&mut b).ok()?;
+    Some((us(from - zero), us(to - from), tail(&b)))
 }
 
 /// (first picture, length) in us from framecrc's list

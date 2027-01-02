@@ -595,7 +595,11 @@ impl Editor {
                         return true;
                     }
                 }
-                // 3c. a layer on screen (the highest row first; the selected one before the others)
+                // 3c. the keys, drawn over everything but texts and boxes
+                if self.keys_press(x, y) {
+                    return true;
+                }
+                // 3d. a layer on screen (the highest row first; the selected one before the others)
                 let selo = self.sel_ov();
                 let mut order: Vec<usize> = (0..self.p.over.len()).filter(|&i| self.layer_on(&self.p.over[i])).collect();
                 order.sort_by_key(|&i| (Some(i) != selo, std::cmp::Reverse(self.p.over[i].row), std::cmp::Reverse(i)));
@@ -772,12 +776,21 @@ impl Editor {
                         self.drag = Some(Drag::Cam { edge, orig, x0, y0, pushed: true });
                         true
                     }
+                    Drag::Keys { grab, pushed } => {
+                        if !pushed && !self.keys_far(&grab, x, y) {
+                            return false;
+                        }
+                        first(self, pushed);
+                        self.keys_drag(&grab, x, y);
+                        self.drag = Some(Drag::Keys { grab, pushed: true });
+                        true
+                    }
                     _ => false,
                 }
             }
             "up" => {
                 let d = self.drag.take();
-                self.cam_let_go(&d) || self.snap_end() || matches!(d, Some(Drag::CapBox { .. }) | Some(Drag::TextMove { .. }) | Some(Drag::BoxMove { .. }) | Some(Drag::BoxSize { .. }) | Some(Drag::LayerMove { .. }))
+                self.cam_let_go(&d) || self.snap_end() || matches!(d, Some(Drag::CapBox { .. }) | Some(Drag::TextMove { .. }) | Some(Drag::BoxMove { .. }) | Some(Drag::BoxSize { .. }) | Some(Drag::LayerMove { .. }) | Some(Drag::Keys { .. }))
             }
             w => {
                 // "wheel:<px>" (up > 0). main.rs gives one wheel notch out as many small glide steps adding up to
@@ -930,13 +943,7 @@ impl Editor {
     // ---------- export ----------
     /// all texts as an ASS script for libass (ffmpeg's subtitles filter) - the same drawing as the preview
     pub fn export_ass(&self, w: u32, h: u32) -> String {
-        let fam = crate::editor::ass_family();
-        let mut out = format!(
-            "[Script Info]\nScriptType: v4.00+\nPlayResX: {w}\nPlayResY: {h}\nScaledBorderAndShadow: yes\nWrapStyle: 2\n\n\
-            [V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
-            Style: C,{fam},48,&H00FFFFFF,&H00FFFFFF,&H40000000,&H00000000,-1,0,0,0,100,100,0,0,1,3,0,5,0,0,0,1\n\n\
-            [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
-        );
+        let mut out = ass_head(w, h);
         out += &self.keys_ass(w, h);
         let ms = |s: f64| (s * 1000.0).round() as i64;
         for t in &self.p.texts {
@@ -1205,8 +1212,7 @@ impl Editor {
             last = "vcrop".into();
         }
         if let Some(f) = ass {
-            let fonts = if cfg!(windows) { ":fontsdir='C\\:/Windows/Fonts'" } else { "" };
-            g.push(format!("[{last}]subtitles=filename='{}'{fonts}[subs]", ff_path(f)));
+            g.push(format!("[{last}]{}[subs]", ass_filter(f)));
             last = "subs".into();
         }
         if let Some(oh) = out_h.filter(|&oh| oh != have_h) {
@@ -1315,6 +1321,23 @@ fn grade(s: &crate::editor::Seg) -> String {
         _ => "",
     };
     f
+}
+
+/// how a script for libass begins, for a picture w x h: one style, `C`
+pub fn ass_head(w: u32, h: u32) -> String {
+    let fam = crate::editor::ass_family();
+    format!(
+            "[Script Info]\nScriptType: v4.00+\nPlayResX: {w}\nPlayResY: {h}\nScaledBorderAndShadow: yes\nWrapStyle: 2\n\n\
+            [V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+            Style: C,{fam},48,&H00FFFFFF,&H00FFFFFF,&H40000000,&H00000000,-1,0,0,0,100,100,0,0,1,3,0,5,0,0,0,1\n\n\
+            [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+    )
+}
+
+/// ffmpeg's filter that draws a script of texts and shapes over the picture
+pub fn ass_filter(f: &Path) -> String {
+    let fonts = if cfg!(windows) { ":fontsdir='C\\:/Windows/Fonts'" } else { "" };
+    format!("subtitles=filename='{}'{fonts}", ff_path(f))
 }
 
 fn ff_path(p: &Path) -> String {

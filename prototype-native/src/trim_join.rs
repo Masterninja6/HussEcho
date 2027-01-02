@@ -84,7 +84,7 @@ pub fn join(ff: &Path, src: &Path, s0: f64, s1: f64, out: &Path, run: &dyn Fn(&[
         for s in &src_sets {
             taken.note(&codec, s);
         }
-        let id = taken.free(&codec).ok_or("no number left")?;
+        let id = taken.free(&codec, 0).ok_or("no number left")?;
         let from = format!("{:.6}", (p.first - zero - 0.002).max(0.0));
         let len = format!("{:.6}", p.key - p.first);
         let mut why = String::from("no encoder for this format");
@@ -152,7 +152,7 @@ fn quoted(p: &Path) -> String {
 }
 
 /// Who makes the new pictures: the processor first (two seconds at most), then the card.
-fn encoders(codec: &str, id: u32) -> Vec<Vec<String>> {
+pub(crate) fn encoders(codec: &str, id: u32) -> Vec<Vec<String>> {
     match codec {
         "h264" => vec![vec!["-c:v".into(), "libx264".into(), "-preset".into(), "veryfast".into(), "-crf".into(), "16".into(), "-x264-params".into(), format!("sps-id={id}")]],
         "hevc" => vec![vec!["-c:v", "libx265", "-preset", "superfast", "-crf", "18", "-x265-params", "log-level=error:repeat-headers=0", "-tag:v", "hvc1"].into_iter().map(String::from).collect()],
@@ -328,6 +328,26 @@ fn sets_of(f: &Path, codec: &str) -> Option<Vec<Vec<u8>>> {
     Some(read_sets(&m[w.start + 8..w.end], codec)?.1)
 }
 
+/// The settings in a whole `avcC` / `hvcC` box (trim_fast.rs)
+pub(crate) fn settings_in(whole: &[u8], codec: &str) -> Option<Vec<Vec<u8>>> {
+    Some(read_sets(whole.get(8..)?, codec)?.1)
+}
+/// `a` with the settings of `b` it doesn't have yet
+pub(crate) fn merged(a: &[u8], b: &[u8], codec: &str) -> Option<Vec<u8>> {
+    let (head, mut sets) = read_sets(a.get(8..)?, codec)?;
+    for s in settings_in(b, codec)? {
+        if !sets.contains(&s) { sets.push(s); }
+    }
+    let c = write_sets(&head, &sets, codec)?;
+    Some([&(c.len() as u32 + 8).to_be_bytes()[..], a.get(4..8)?, &c].concat())
+}
+/// The `nth` number (from 0) none of them has: each new part of a trim with cuts gets its own
+pub(crate) fn free_number(codec: &str, sets: &[Vec<u8>], nth: usize) -> Option<u32> {
+    let mut t = Taken::default();
+    sets.iter().for_each(|s| t.note(codec, s));
+    t.free(codec, nth)
+}
+
 /// which sort of piece this is, by the format's own number (H.264: 7 SPS, 8 PPS; HEVC: 32 VPS, 33 SPS, 34 PPS)
 fn kind(codec: &str, nal: &[u8]) -> Option<u8> {
     let b = *nal.first()?;
@@ -437,10 +457,10 @@ impl Taken {
     }
     /// One nobody has. H.264: for both settings (x264 gives them the same one). HEVC: the PPS' number, 15 to 30, the ones that make a
     /// picture's head exactly a byte longer; the other two are 15 less one, see `both_settings`.
-    fn free(&self, codec: &str) -> Option<u32> {
+    fn free(&self, codec: &str, nth: usize) -> Option<u32> {
         match codec {
-            "h264" => (1..=31).find(|i| !self.sps.contains(i) && !self.pps.contains(i)),
-            "hevc" => (15..=29).find(|i| !self.pps.contains(i) && !self.sps.contains(&(i - 14)) && !self.vps.contains(&(i - 14))),
+            "h264" => (1..=31).filter(|i| !self.sps.contains(i) && !self.pps.contains(i)).nth(nth),
+            "hevc" => (15..=29).filter(|i| !self.pps.contains(i) && !self.sps.contains(&(i - 14)) && !self.vps.contains(&(i - 14))).nth(nth),
             _ => Some(0),
         }
     }
@@ -448,7 +468,7 @@ impl Taken {
 
 /// The new part's file with the clip's settings in its header next to its own. HEVC: its own get their numbers first, in the header and in
 /// every picture. The file is one ffmpeg just made: pictures only, `moov` at the end.
-fn both_settings(mut b: Vec<u8>, codec: &str, theirs: &[Vec<u8>], id: u32) -> Option<Vec<u8>> {
+pub(crate) fn both_settings(mut b: Vec<u8>, codec: &str, theirs: &[Vec<u8>], id: u32) -> Option<Vec<u8>> {
     let all = 0..b.len();
     let at = find(&b, all.clone(), b"moov")?;
     if at.start < find(&b, all, b"mdat")?.start {

@@ -2,7 +2,8 @@
 //! opening the editor (25 Dec 2026). The list itself is in pl_cuts.rs (`sound`). mpv plays the change at once (`Sound`); Save copy and Replace take it
 //! along: the picture is copied and only the changed tracks are made anew. A muted voice is silent on its own track as well, not only in
 //! the mix. Nothing changed = the clip's own mix, untouched.
-use echo_core::recorder::mixfind::{limited, sum, Made, FROM_START, IN_TIME};
+pub(crate) use echo_core::recorder::mixfind::FROM_START;
+use echo_core::recorder::mixfind::{limited, sum, Made, IN_TIME};
 use std::path::Path;
 
 /// one sound of the clip, in the order of the list
@@ -149,6 +150,13 @@ impl Mix {
             None if k == 1 && self.programs().any(Row::changed) => Some(self.parts(false)),
             None => None,
         }
+    }
+    /// ffmpeg's filters for the output track `k`, ending in [m]; None = as it is in the clip (trim_fast.rs)
+    pub fn chain(&self, k: u32) -> Option<String> {
+        let p = self.output(k)?;
+        let late = limited(&p);
+        let g = sum(&p, |t| format!("[0:a:{t}]{FROM_START}"), if late { "late" } else { "m" });
+        Some(if late { format!("{g};[late]{IN_TIME}[m]") } else { g })
     }
     /// for mpv: the new mix, or the clip's own when nothing is changed
     pub fn preview(&self) -> Sound {
@@ -413,7 +421,12 @@ mod tests {
         save(ff, &clip, false, Some(&mix), &new, &trim, 6.5, &quiet).unwrap();
         save(ff, &clip, true, Some(&mix), &all, &|_| panic!("the whole clip needs no trim"), 10.0, &quiet).unwrap();
         assert_eq!(std::fs::read_dir(&dir).unwrap().flatten().filter(|f| f.file_name().to_string_lossy().contains(".sound.")).count(), 0, "the file in between is gone");
-        for (was, now) in [(&plain, &new), (&clip, &all)] {
+        // and the same in one go (trim_fast.rs)
+        let (new1, all1) = (dir.join("new1.mp4"), dir.join("all1.mp4"));
+        for (out, whole, keep) in [(&new1, false, (2.5, 9.0)), (&all1, true, (0.0, 10.0))] {
+            crate::trim_fast::make(ff, &clip, out, &crate::trim_fast::Want { keep: &[keep], whole, pics: crate::trim_fast::Pics::All, mix: Some(&mix) }, &quiet).unwrap();
+        }
+        for (was, now) in [(&plain, &new), (&clip, &all), (&plain, &new1), (&clip, &all1)] {
             for t in [0, 1, 4] {
                 assert!(tone(now, t, HZ[2]) < tone(was, t, HZ[2]) - 40.0, "the voice is still in track {t}: {}", tone(now, t, HZ[2]));
             }

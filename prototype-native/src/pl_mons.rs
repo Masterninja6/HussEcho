@@ -40,6 +40,8 @@ impl Mon {
 /// The fast MP4 reader can return a valid-looking prefix. For a destructive save or a
 /// clipboard export require ffprobe to independently enumerate every video stream.
 pub fn inspect(ff: &Path, clip: &Path) -> Result<Vec<VideoTrack>, String> {
+    // (our own reader goes through the whole index too, every picture of every track, and says Err when anything in it isn't as it should be)
+    if let Some(v) = echo_core::recorder::mp4cut::read(clip).ok().and_then(|m| listed(&m)) { return Ok(v); }
     let out = crate::edrender::hidden_cmd(&crate::edrender::ffprobe(ff))
         .args(["-v", "error", "-select_streams", "v", "-show_entries", "stream=width,height,start_time,duration:stream_tags=handler_name:format=start_time,duration", "-of", "json"])
         .arg(clip).output().map_err(|e| format!("Couldn't inspect the video tracks: {e}"))?;
@@ -47,6 +49,16 @@ pub fn inspect(ff: &Path, clip: &Path) -> Result<Vec<VideoTrack>, String> {
         if let Some(v) = checked_tracks(&out.stdout) { return Ok(v); }
     }
     Err("Couldn't verify all the video tracks".into())
+}
+
+fn listed(m: &echo_core::recorder::mp4cut::Movie) -> Option<Vec<VideoTrack>> {
+    let (zero, end) = (m.zero(), m.zero() + m.length());
+    let v: Option<Vec<VideoTrack>> = m.tracks.iter().filter(|t| t.video).map(|t| {
+        let (w, h) = t.size().filter(|_| !t.turned)?;
+        let (from, to) = (t.start()? - zero, t.end()?);
+        Some(VideoTrack { name: t.name.clone(), w, h, from: if from < 0.35 { 0.0 } else { from }, to: if to < end - 0.35 { to - zero } else { f64::INFINITY } })
+    }).collect();
+    v.filter(|v| !v.is_empty())
 }
 
 fn checked_tracks(bytes: &[u8]) -> Option<Vec<VideoTrack>> {
@@ -188,6 +200,8 @@ pub struct Pick {
     pub cam: Option<Put>,
     /// the clip has a camera that is hidden: it doesn't come along
     pub hid: bool,
+    /// the keys it noted, made part of the picture (pl_keys.rs)
+    pub keys: Option<crate::pl_keys::Burn>,
 }
 impl Pick {
     /// it was picked from a clip with these pictures
@@ -202,9 +216,9 @@ impl Pick {
     pub fn copies(&self, a: f64, b: f64) -> bool {
         !self.films(a, b) && self.one().is_some_and(|i| self.mons.get(i).is_none_or(|m| m.covers(a, b)))
     }
-    /// your camera shows in that part
+    /// your camera or your keys show in that part
     fn films(&self, a: f64, b: f64) -> bool {
-        self.cam.as_ref().is_some_and(|c| c.in_part(a, b))
+        self.cam.as_ref().is_some_and(|c| c.in_part(a, b)) || self.keys.as_ref().is_some_and(|k| k.in_part(a, b))
     }
     fn names(&self, on: bool) -> String {
         list(&(0..self.mons.len()).filter(|i| self.on.contains(i) == on).map(|i| self.mons[i].name.clone()).collect::<Vec<_>>())
@@ -238,8 +252,12 @@ impl Pick {
             Some(i) => format!("{}null[vo]", input(i)),
             None => graph(&self.mons, &self.on, input),
         };
-        match &self.cam {
-            Some(c) if self.films(a, b) => c.burn(&g, a),
+        let g = match &self.cam {
+            Some(c) if c.in_part(a, b) => c.burn(&g, a),
+            _ => g,
+        };
+        match &self.keys {
+            Some(k) if k.in_part(a, b) => k.burn(&g, a, b),
             _ => g,
         }
     }
@@ -409,7 +427,7 @@ pub fn seen(clip: &Path) -> Option<Pick> {
 // ---------- your camera, kept here with the monitors (pl_cam.rs does the rest) ----------
 impl Open {
     fn pick(&self) -> Pick {
-        Pick { mons: self.mons.clone(), on: self.on.clone(), cam: self.cam.as_ref().filter(|c| c.look.on).map(|c| Put { cam: c.cam.clone(), look: c.look.clone(), pic: pl_cam::size_of(&self.mons, &self.on) }), hid: self.cam.as_ref().is_some_and(|c| !c.look.on) }
+        Pick { mons: self.mons.clone(), on: self.on.clone(), cam: self.cam.as_ref().filter(|c| c.look.on).map(|c| Put { cam: c.cam.clone(), look: c.look.clone(), pic: pl_cam::size_of(&self.mons, &self.on) }), hid: self.cam.as_ref().is_some_and(|c| !c.look.on), keys: None }
     }
     /// the camera mpv lays over the picture at `t`
     fn cam_at(&self, t: f64) -> Option<&Here> {
@@ -468,8 +486,22 @@ pub fn cam_send() -> bool {
         false
     })
 }
+/// mpv shows the video without your camera: you hold it, and it goes along over the video (pl_camlift.rs). `cam_send` puts it back.
+pub fn cam_off() {
+    let vf = pl_cam::bare(cam_pic());
+    TOLD.with(|t| {
+        let mut t = t.borrow_mut();
+        if t.vf.is_empty() || t.vf == vf { return }
+        with_mpv(|m| m.command_async(&["vf", "set", &crate::mpv::with_base_vf(&vf, true)]));
+        t.vf = vf;
+    })
+}
 pub fn open_clip() -> PathBuf {
     OPEN.with(|o| o.borrow().clip.clone())
+}
+/// all the player shows of `clip`: its picked monitors and your camera. None for a clip with one picture
+pub fn whole(clip: &Path) -> Option<Pick> {
+    OPEN.with(|o| { let o = o.borrow(); (o.clip == clip && !o.on.is_empty()).then(|| o.pick()) })
 }
 pub fn bake(on: bool) {
     OPEN.with(|o| o.borrow_mut().bake = on);
@@ -1017,7 +1049,7 @@ mod tests {
             assert_eq!(l.1, sounds, "{what}: every sound stays");
             (l.0, to)
         };
-        let pick = |on: &[usize]| Pick { mons: mons.clone(), on: on.to_vec(), cam: None, hid: false };
+        let pick = |on: &[usize]| Pick { mons: mons.clone(), on: on.to_vec(), cam: None, hid: false, keys: None };
         let all = (0.0, dur);
         // one monitor, the whole clip: copied
         let bytes = echo_core::recorder::mp4box::track_bytes(src);
@@ -1083,8 +1115,8 @@ mod tests {
         assert!(shown(&m, &[0, 1], 55.0).0.contains("xstack"));
         assert_eq!(note(&m, &[1], 10.0), ("Monitor 2 wasn't being recorded yet".into(), "The picture starts at 0:50".into()));
         // saved as it is shown; a part it covers is copied
-        let one = Pick { mons: m.clone(), on: vec![1], cam: None, hid: false };
-        assert!(!one.copies(0.0, 62.2) && one.copies(50.0, 62.2) && Pick { mons: m, on: vec![0], cam: None, hid: false }.copies(0.0, 62.2));
+        let one = Pick { mons: m.clone(), on: vec![1], cam: None, hid: false, keys: None };
+        assert!(!one.copies(0.0, 62.2) && one.copies(50.0, 62.2) && Pick { mons: m, on: vec![0], cam: None, hid: false, keys: None }.copies(0.0, 62.2));
         assert_eq!(one.ff_graph(40.0, 62.2), "[0:v:1]setpts=PTS-STARTPTS,tpad=start_duration=9.925:stop_duration=0.000:color=black,null[vo]");
         assert_eq!(one.ff_graph(50.0, 62.2), "[0:v:1]null[vo]");
     }
@@ -1136,7 +1168,7 @@ mod tests {
         assert_eq!(after_click(&[2], 0), [0, 2]);
         assert_eq!(after_click(&[0, 2], 2), [0]);
         assert_eq!(after_click(&[0], 0), [0], "one always stays");
-        let p = |on: &[usize]| Pick { mons: his(), on: on.to_vec(), cam: None, hid: false }.say();
+        let p = |on: &[usize]| Pick { mons: his(), on: on.to_vec(), cam: None, hid: false, keys: None }.say();
         assert_eq!(p(&[1]), "Only Monitor 1 stays in the clip. Monitor 2 and Monitor 3 are deleted for good.");
         assert_eq!(p(&[0, 1]), "Monitor 2 and Monitor 1 stay in the clip, together in one picture. Monitor 3 is deleted for good.");
     }
